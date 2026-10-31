@@ -17,7 +17,12 @@ MIN_SECRET_LENGTH = 32
 # Every key setting follows the same rules: it must be strong and must differ from the keys
 # listed before it. Pydantic only has the earlier fields in info.data when it validates a field,
 # so Settings must declare these fields in this same order.
-KEY_SETTING_NAMES = ("SECRET_KEY", "REFRESH_HMAC_KEY", "REFRESH_SECRET_KEY")
+KEY_SETTING_NAMES = (
+    "SECRET_KEY",
+    "REFRESH_HMAC_KEY",
+    "REFRESH_SECRET_KEY",
+    "EMAIL_FINGERPRINT_KEY",
+)
 
 SESSION_IDLE_EXCEEDS_MAX_MESSAGE = "SESSION_IDLE_DAYS must not exceed SESSION_MAX_DAYS."
 RATE_LIMIT_DISABLED_IN_PROD_MESSAGE = "RATE_LIMIT_ENABLED must not be false in prod."
@@ -49,6 +54,7 @@ class Settings(BaseSettings):
     SECRET_KEY: str
     REFRESH_HMAC_KEY: str
     REFRESH_SECRET_KEY: str
+    EMAIL_FINGERPRINT_KEY: str
     ALGORITHM: str = "HS256"
     JWT_ISSUER: str
     JWT_AUDIENCE: str

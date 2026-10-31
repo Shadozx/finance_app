@@ -27,7 +27,12 @@ JWT_CLAIM_SETTING_NAMES = ("JWT_ISSUER", "JWT_AUDIENCE")
 JWT_ISSUER = "test-issuer"
 JWT_AUDIENCE = "test-audience"
 
-EXPECTED_KEY_SETTING_NAMES = ("SECRET_KEY", "REFRESH_HMAC_KEY", "REFRESH_SECRET_KEY")
+EXPECTED_KEY_SETTING_NAMES = (
+    "SECRET_KEY",
+    "REFRESH_HMAC_KEY",
+    "REFRESH_SECRET_KEY",
+    "EMAIL_FINGERPRINT_KEY",
+)
 
 # Every key paired with each key listed before it, which it must differ from
 EARLIER_KEY_PAIRS = [
@@ -38,6 +43,7 @@ EARLIER_KEY_PAIRS = [
 SECRET_KEY = "test-secret-key-that-is-long-enough-for-settings"
 REFRESH_HMAC_KEY = "test-refresh-hmac-key-that-is-long-enough-for-settings"
 REFRESH_SECRET_KEY = "test-refresh-secret-key-that-is-long-enough-for-settings"
+EMAIL_FINGERPRINT_KEY = "test-email-fingerprint-key-that-is-long-enough-for-settings"
 
 # Every forbidden value as it is stored, in capitals and padded, which .strip().lower() accepts
 PLACEHOLDER_KEYS = sorted(
@@ -71,6 +77,7 @@ def base_settings(monkeypatch: pytest.MonkeyPatch) -> dict[str, str]:
         "SECRET_KEY": SECRET_KEY,
         "REFRESH_HMAC_KEY": REFRESH_HMAC_KEY,
         "REFRESH_SECRET_KEY": REFRESH_SECRET_KEY,
+        "EMAIL_FINGERPRINT_KEY": EMAIL_FINGERPRINT_KEY,
         "JWT_ISSUER": JWT_ISSUER,
         "JWT_AUDIENCE": JWT_AUDIENCE,
     }
@@ -280,6 +287,7 @@ class TestKeySettings:
         assert settings.SECRET_KEY == SECRET_KEY
         assert settings.REFRESH_HMAC_KEY == REFRESH_HMAC_KEY
         assert settings.REFRESH_SECRET_KEY == REFRESH_SECRET_KEY
+        assert settings.EMAIL_FINGERPRINT_KEY == EMAIL_FINGERPRINT_KEY
 
     @pytest.mark.parametrize("value", PLACEHOLDER_KEYS, ids=repr)
     def test_key_setting_placeholder_raises_validation_error(

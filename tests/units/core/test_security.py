@@ -401,7 +401,7 @@ class TestFingerprintEmail:
         fingerprint_hex_length = 16
         message = f"log-email:{email}"
         expected_fingerprint = hmac.new(
-            settings.SECRET_KEY.encode(), message.encode(), hashlib.sha256
+            settings.EMAIL_FINGERPRINT_KEY.encode(), message.encode(), hashlib.sha256
         ).hexdigest()[:fingerprint_hex_length]
 
         fingerprint = fingerprint_email(email)
@@ -421,18 +421,19 @@ class TestFingerprintEmail:
 
         assert fingerprint_email(email) != fingerprint_email(other_email)
 
-    def test_fingerprint_email_rotated_secret_key_returns_different_fingerprint(
+    def test_fingerprint_email_rotated_email_fingerprint_key_returns_different_fingerprint(
         self, email: str, mocker: MockerFixture
     ):
         original_fingerprint = fingerprint_email(email)
-        rotated_key = f"{settings.SECRET_KEY}-rotated"
-        mocker.patch("app.core.security.settings.SECRET_KEY", rotated_key)
+        rotated_key = f"{settings.EMAIL_FINGERPRINT_KEY}-rotated"
+        mocker.patch("app.core.security.settings.EMAIL_FINGERPRINT_KEY", rotated_key)
 
         assert fingerprint_email(email) != original_fingerprint
 
     @pytest.mark.parametrize(
         "key_name",
         [
+            pytest.param("SECRET_KEY", id="secret_key"),
             pytest.param("REFRESH_HMAC_KEY", id="refresh_hmac_key"),
             pytest.param("REFRESH_SECRET_KEY", id="refresh_secret_key"),
         ],
@@ -507,6 +508,7 @@ class TestDeriveRefreshSecret:
         [
             pytest.param("SECRET_KEY", id="secret_key"),
             pytest.param("REFRESH_HMAC_KEY", id="refresh_hmac_key"),
+            pytest.param("EMAIL_FINGERPRINT_KEY", id="email_fingerprint_key"),
         ],
     )
     def test_derive_refresh_secret_rotated_other_key_returns_same_secret(
@@ -634,6 +636,7 @@ class TestVerifyRefreshTokenSignature:
         [
             pytest.param("SECRET_KEY", id="secret_key"),
             pytest.param("REFRESH_SECRET_KEY", id="refresh_secret_key"),
+            pytest.param("EMAIL_FINGERPRINT_KEY", id="email_fingerprint_key"),
         ],
     )
     def test_verify_refresh_token_signature_rotated_other_key_returns_true(
@@ -863,6 +866,7 @@ class TestVerifyToken:
         [
             pytest.param("REFRESH_HMAC_KEY", id="refresh_hmac_key"),
             pytest.param("REFRESH_SECRET_KEY", id="refresh_secret_key"),
+            pytest.param("EMAIL_FINGERPRINT_KEY", id="email_fingerprint_key"),
         ],
     )
     def test_verify_token_rotated_other_key_returns_payload(

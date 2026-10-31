@@ -43,6 +43,7 @@ jobs:
           SECRET_KEY: "test-secret-key-at-least-32-characters-long-xx"
           REFRESH_HMAC_KEY: "test-refresh-hmac-key-at-least-32-characters-xx"
           REFRESH_SECRET_KEY: "test-refresh-secret-key-at-least-32-characters-x"
+          EMAIL_FINGERPRINT_KEY: "test-email-fingerprint-key-at-least-32-characters"
           JWT_ISSUER: finance-api-test
           JWT_AUDIENCE: finance-api-test
           ENVIRONMENT: dev
