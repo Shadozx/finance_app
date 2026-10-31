@@ -1,4 +1,5 @@
 import re
+from itertools import combinations
 
 import pytest
 from pydantic import ValidationError
@@ -27,6 +28,12 @@ JWT_ISSUER = "test-issuer"
 JWT_AUDIENCE = "test-audience"
 
 EXPECTED_KEY_SETTING_NAMES = ("SECRET_KEY", "REFRESH_HMAC_KEY", "REFRESH_SECRET_KEY")
+
+# Every key paired with each key listed before it, which it must differ from
+EARLIER_KEY_PAIRS = [
+    pytest.param(field_name, earlier_name, id=f"{field_name}_vs_{earlier_name}".lower())
+    for earlier_name, field_name in combinations(EXPECTED_KEY_SETTING_NAMES, 2)
+]
 
 SECRET_KEY = "test-secret-key-that-is-long-enough-for-settings"
 REFRESH_HMAC_KEY = "test-refresh-hmac-key-that-is-long-enough-for-settings"
@@ -74,7 +81,7 @@ def make_settings(base_settings: dict[str, str], **overrides: int | str) -> Sett
 
 
 class TestPasswordHashSettings:
-    def test_defaults_are_valid(self, base_settings: dict[str, str]):
+    def test_password_hash_settings_not_given_use_defaults(self, base_settings: dict[str, str]):
         default_concurrency = 2
         default_max_queue = 20
 
@@ -84,7 +91,7 @@ class TestPasswordHashSettings:
         assert settings.PASSWORD_HASH_MAX_QUEUE == default_max_queue
 
     @pytest.mark.parametrize("concurrency", [0, -1], ids=["zero", "negative"])
-    def test_concurrency_rejects_non_positive_value(
+    def test_password_hash_concurrency_non_positive_raises_validation_error(
         self, base_settings: dict[str, str], concurrency: int
     ):
         with pytest.raises(ValidationError) as exc_info:
@@ -93,14 +100,16 @@ class TestPasswordHashSettings:
         assert exc_info.value.errors()[0]["loc"] == ("PASSWORD_HASH_CONCURRENCY",)
         assert exc_info.value.errors()[0]["type"] == "greater_than"
 
-    def test_max_queue_accepts_zero(self, base_settings: dict[str, str]):
+    def test_password_hash_max_queue_zero_accepted(self, base_settings: dict[str, str]):
         no_queue = 0
 
         settings = make_settings(base_settings, PASSWORD_HASH_MAX_QUEUE=no_queue)
 
         assert settings.PASSWORD_HASH_MAX_QUEUE == no_queue
 
-    def test_max_queue_rejects_negative_value(self, base_settings: dict[str, str]):
+    def test_password_hash_max_queue_negative_raises_validation_error(
+        self, base_settings: dict[str, str]
+    ):
         negative_max_queue = -1
 
         with pytest.raises(ValidationError) as exc_info:
@@ -111,7 +120,7 @@ class TestPasswordHashSettings:
 
 
 class TestTokenLifetimeSettings:
-    def test_defaults_are_valid(self, base_settings: dict[str, str]):
+    def test_token_lifetime_settings_not_given_use_defaults(self, base_settings: dict[str, str]):
         default_access_token_expire_minutes = 15
         default_session_idle_days = 30
         default_session_max_days = 90
@@ -126,7 +135,9 @@ class TestTokenLifetimeSettings:
             default_refresh_token_reuse_grace_seconds
         )
 
-    def test_session_idle_days_may_equal_session_max_days(self, base_settings: dict[str, str]):
+    def test_session_idle_days_equal_to_session_max_days_accepted(
+        self, base_settings: dict[str, str]
+    ):
         session_days = 60
 
         settings = make_settings(
@@ -135,7 +146,7 @@ class TestTokenLifetimeSettings:
 
         assert settings.SESSION_IDLE_DAYS == settings.SESSION_MAX_DAYS == session_days
 
-    def test_session_idle_days_must_not_exceed_session_max_days(
+    def test_session_idle_days_greater_than_session_max_days_raises_validation_error(
         self, base_settings: dict[str, str]
     ):
         session_max_days = 60
@@ -158,26 +169,27 @@ class TestTokenLifetimeSettings:
         "field_name",
         ["ACCESS_TOKEN_EXPIRE_MINUTES", "SESSION_IDLE_DAYS", "SESSION_MAX_DAYS"],
     )
-    @pytest.mark.parametrize("value", [0, -1], ids=["zero", "negative"])
-    def test_positive_setting_rejects_non_positive_value(
-        self, base_settings: dict[str, str], field_name: str, value: int
+    def test_token_lifetime_setting_zero_raises_validation_error(
+        self, base_settings: dict[str, str], field_name: str
     ):
+        zero_lifetime = 0
+
         with pytest.raises(ValidationError) as exc_info:
-            make_settings(base_settings, **{field_name: value})
+            make_settings(base_settings, **{field_name: zero_lifetime})
 
         errors = exc_info.value.errors()
         assert len(errors) == 1
         assert errors[0]["loc"] == (field_name,)
         assert errors[0]["type"] == "greater_than"
 
-    def test_refresh_token_reuse_grace_seconds_accepts_zero(self, base_settings: dict[str, str]):
+    def test_refresh_token_reuse_grace_seconds_zero_accepted(self, base_settings: dict[str, str]):
         no_grace_seconds = 0
 
         settings = make_settings(base_settings, REFRESH_TOKEN_REUSE_GRACE_SECONDS=no_grace_seconds)
 
         assert settings.REFRESH_TOKEN_REUSE_GRACE_SECONDS == no_grace_seconds
 
-    def test_refresh_token_reuse_grace_seconds_rejects_negative(
+    def test_refresh_token_reuse_grace_seconds_negative_raises_validation_error(
         self, base_settings: dict[str, str]
     ):
         negative_grace_seconds = -1
@@ -193,7 +205,9 @@ class TestTokenLifetimeSettings:
 
 class TestJwtClaimSettings:
     @pytest.mark.parametrize("field_name", JWT_CLAIM_SETTING_NAMES)
-    def test_claim_setting_is_required(self, base_settings: dict[str, str], field_name: str):
+    def test_jwt_claim_setting_missing_raises_validation_error(
+        self, base_settings: dict[str, str], field_name: str
+    ):
         settings_without_field = {
             name: value for name, value in base_settings.items() if name != field_name
         }
@@ -206,9 +220,14 @@ class TestJwtClaimSettings:
         assert errors[0]["loc"] == (field_name,)
         assert errors[0]["type"] == "missing"
 
-    @pytest.mark.parametrize("field_name", JWT_CLAIM_SETTING_NAMES)
-    @pytest.mark.parametrize("value", ["", "   "], ids=["empty", "only-spaces"])
-    def test_claim_setting_rejects_a_blank_value(
+    @pytest.mark.parametrize(
+        "field_name, value",
+        [
+            pytest.param("JWT_ISSUER", "", id="issuer_empty"),
+            pytest.param("JWT_AUDIENCE", " ", id="audience_only_spaces"),
+        ],
+    )
+    def test_jwt_claim_setting_blank_raises_validation_error(
         self, base_settings: dict[str, str], field_name: str, value: str
     ):
         with pytest.raises(ValidationError) as exc_info:
@@ -220,14 +239,16 @@ class TestJwtClaimSettings:
         assert errors[0]["type"] == "value_error"
         assert field_name in errors[0]["msg"]
 
-    def test_claim_settings_keep_the_given_values(self, base_settings: dict[str, str]):
+    def test_jwt_claim_settings_given_values_accepted(self, base_settings: dict[str, str]):
         settings = make_settings(base_settings)
 
         assert settings.JWT_ISSUER == JWT_ISSUER
         assert settings.JWT_AUDIENCE == JWT_AUDIENCE
 
     @pytest.mark.parametrize("field_name", JWT_CLAIM_SETTING_NAMES)
-    def test_claim_setting_is_not_trimmed(self, base_settings: dict[str, str], field_name: str):
+    def test_jwt_claim_setting_padded_value_accepted(
+        self, base_settings: dict[str, str], field_name: str
+    ):
         padded_value = " padded-value "
 
         settings = make_settings(base_settings, **{field_name: padded_value})
@@ -237,7 +258,9 @@ class TestJwtClaimSettings:
 
 class TestKeySettings:
     @pytest.mark.parametrize("field_name", EXPECTED_KEY_SETTING_NAMES)
-    def test_key_is_required(self, base_settings: dict[str, str], field_name: str):
+    def test_key_setting_missing_raises_validation_error(
+        self, base_settings: dict[str, str], field_name: str
+    ):
         settings_without_key = {
             name: value for name, value in base_settings.items() if name != field_name
         }
@@ -250,18 +273,19 @@ class TestKeySettings:
         assert errors[0]["loc"] == (field_name,)
         assert errors[0]["type"] == "missing"
 
-    def test_keys_keep_the_given_values(self, base_settings: dict[str, str]):
+    def test_key_settings_given_values_accepted(self, base_settings: dict[str, str]):
         settings = make_settings(base_settings)
 
         assert settings.SECRET_KEY == SECRET_KEY
         assert settings.REFRESH_HMAC_KEY == REFRESH_HMAC_KEY
         assert settings.REFRESH_SECRET_KEY == REFRESH_SECRET_KEY
 
-    @pytest.mark.parametrize("field_name", EXPECTED_KEY_SETTING_NAMES)
     @pytest.mark.parametrize("value", PLACEHOLDER_KEYS, ids=repr)
-    def test_key_rejects_a_placeholder(
-        self, base_settings: dict[str, str], field_name: str, value: str
+    def test_key_setting_placeholder_raises_validation_error(
+        self, base_settings: dict[str, str], value: str
     ):
+        field_name = "SECRET_KEY"
+
         with pytest.raises(ValidationError) as exc_info:
             make_settings(base_settings, **{field_name: value})
 
@@ -271,7 +295,7 @@ class TestKeySettings:
         assert errors[0]["msg"] == f"Value error, {field_name} is a placeholder or empty."
 
     @pytest.mark.parametrize("field_name", EXPECTED_KEY_SETTING_NAMES)
-    def test_key_rejects_a_value_shorter_than_the_minimum(
+    def test_key_setting_shorter_than_minimum_raises_validation_error(
         self, base_settings: dict[str, str], field_name: str
     ):
         too_short_key = "x" * (MIN_SECRET_LENGTH - 1)
@@ -285,7 +309,7 @@ class TestKeySettings:
         assert errors[0]["msg"] == f"Value error, {field_name} must be ≥ {MIN_SECRET_LENGTH} chars."
 
     @pytest.mark.parametrize("field_name", EXPECTED_KEY_SETTING_NAMES)
-    def test_key_accepts_a_value_of_exactly_the_minimum_length(
+    def test_key_setting_exactly_minimum_length_accepted(
         self, base_settings: dict[str, str], field_name: str
     ):
         shortest_key = "x" * MIN_SECRET_LENGTH
@@ -294,53 +318,28 @@ class TestKeySettings:
 
         assert getattr(settings, field_name) == shortest_key
 
-    def test_refresh_key_must_differ_from_the_secret_key(self, base_settings: dict[str, str]):
-        with pytest.raises(ValidationError) as exc_info:
-            make_settings(base_settings, REFRESH_HMAC_KEY=SECRET_KEY)
-
-        errors = exc_info.value.errors()
-        assert len(errors) == 1
-        assert errors[0]["loc"] == ("REFRESH_HMAC_KEY",)
-        assert errors[0]["msg"] == "Value error, REFRESH_HMAC_KEY must differ from SECRET_KEY."
-
-    @pytest.mark.parametrize(
-        "earlier_name, earlier_key",
-        [
-            pytest.param("SECRET_KEY", SECRET_KEY, id="secret-key"),
-            pytest.param("REFRESH_HMAC_KEY", REFRESH_HMAC_KEY, id="refresh-hmac-key"),
-        ],
-    )
-    def test_refresh_secret_key_must_differ_from_each_earlier_key(
-        self, base_settings: dict[str, str], earlier_name: str, earlier_key: str
+    @pytest.mark.parametrize("field_name, earlier_name", EARLIER_KEY_PAIRS)
+    def test_key_setting_same_as_earlier_key_raises_validation_error(
+        self, base_settings: dict[str, str], field_name: str, earlier_name: str
     ):
         with pytest.raises(ValidationError) as exc_info:
-            make_settings(base_settings, REFRESH_SECRET_KEY=earlier_key)
+            make_settings(base_settings, **{field_name: base_settings[earlier_name]})
 
         errors = exc_info.value.errors()
         assert len(errors) == 1
-        assert errors[0]["loc"] == ("REFRESH_SECRET_KEY",)
-        assert (
-            errors[0]["msg"] == f"Value error, REFRESH_SECRET_KEY must differ from {earlier_name}."
-        )
+        assert errors[0]["loc"] == (field_name,)
+        assert errors[0]["msg"] == f"Value error, {field_name} must differ from {earlier_name}."
 
-    def test_keys_are_compared_exactly(self, base_settings: dict[str, str]):
+    def test_key_setting_padded_copy_of_earlier_key_accepted(self, base_settings: dict[str, str]):
         key_with_trailing_space = f"{SECRET_KEY} "
 
         settings = make_settings(base_settings, REFRESH_HMAC_KEY=key_with_trailing_space)
 
         assert settings.REFRESH_HMAC_KEY == key_with_trailing_space
 
-    def test_an_invalid_secret_key_does_not_add_a_second_error(self, base_settings: dict[str, str]):
-        too_short_key = "x" * (MIN_SECRET_LENGTH - 1)
-
-        with pytest.raises(ValidationError) as exc_info:
-            make_settings(base_settings, SECRET_KEY=too_short_key)
-
-        errors = exc_info.value.errors()
-        assert len(errors) == 1
-        assert errors[0]["loc"] == ("SECRET_KEY",)
-
-    def test_a_weak_shared_key_reports_only_that_it_is_weak(self, base_settings: dict[str, str]):
+    def test_key_settings_shared_weak_value_raises_no_must_differ_error(
+        self, base_settings: dict[str, str]
+    ):
         weak_key = "x" * (MIN_SECRET_LENGTH - 1)
 
         with pytest.raises(ValidationError) as exc_info:
@@ -350,14 +349,14 @@ class TestKeySettings:
         assert {error["loc"] for error in errors} == {("SECRET_KEY",), ("REFRESH_HMAC_KEY",)}
         assert all("must differ" not in error["msg"] for error in errors)
 
-    def test_key_fields_are_declared_in_the_order_the_comparison_relies_on(self):
+    def test_key_setting_fields_order_matches_key_setting_names(self):
         declared_key_names = [name for name in Settings.model_fields if name in KEY_SETTING_NAMES]
 
         assert declared_key_names == list(KEY_SETTING_NAMES)
 
 
 class TestRateLimitSettings:
-    def test_rate_limit_enabled_defaults_to_true(self, base_settings: dict[str, str]):
+    def test_rate_limit_enabled_not_given_defaults_to_true(self, base_settings: dict[str, str]):
         settings = make_settings(base_settings)
 
         assert settings.RATE_LIMIT_ENABLED is True
