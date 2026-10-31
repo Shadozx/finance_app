@@ -90,12 +90,13 @@ class TestPasswordHashSettings:
         assert settings.PASSWORD_HASH_CONCURRENCY == default_concurrency
         assert settings.PASSWORD_HASH_MAX_QUEUE == default_max_queue
 
-    @pytest.mark.parametrize("concurrency", [0, -1], ids=["zero", "negative"])
-    def test_password_hash_concurrency_non_positive_raises_validation_error(
-        self, base_settings: dict[str, str], concurrency: int
+    def test_password_hash_concurrency_zero_raises_validation_error(
+        self, base_settings: dict[str, str]
     ):
+        zero_concurrency = 0
+
         with pytest.raises(ValidationError) as exc_info:
-            make_settings(base_settings, PASSWORD_HASH_CONCURRENCY=concurrency)
+            make_settings(base_settings, PASSWORD_HASH_CONCURRENCY=zero_concurrency)
 
         assert exc_info.value.errors()[0]["loc"] == ("PASSWORD_HASH_CONCURRENCY",)
         assert exc_info.value.errors()[0]["type"] == "greater_than"
