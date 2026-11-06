@@ -244,8 +244,7 @@ class TestJwtClaimSettings:
         errors = exc_info.value.errors()
         assert len(errors) == 1
         assert errors[0]["loc"] == (field_name,)
-        assert errors[0]["type"] == "value_error"
-        assert field_name in errors[0]["msg"]
+        assert errors[0]["msg"] == f"Value error, {field_name} must not be empty."
 
     def test_jwt_claim_settings_given_values_accepted(self, base_settings: dict[str, str]):
         settings = make_settings(base_settings)
@@ -253,15 +252,25 @@ class TestJwtClaimSettings:
         assert settings.JWT_ISSUER == JWT_ISSUER
         assert settings.JWT_AUDIENCE == JWT_AUDIENCE
 
-    @pytest.mark.parametrize("field_name", JWT_CLAIM_SETTING_NAMES)
-    def test_jwt_claim_setting_padded_value_accepted(
-        self, base_settings: dict[str, str], field_name: str
+    @pytest.mark.parametrize(
+        "field_name, value",
+        [
+            pytest.param("JWT_ISSUER", " padded-value", id="issuer_leading_space"),
+            pytest.param("JWT_AUDIENCE", "padded-value\n", id="audience_trailing_newline"),
+        ],
+    )
+    def test_jwt_claim_setting_padded_value_raises_validation_error(
+        self, base_settings: dict[str, str], field_name: str, value: str
     ):
-        padded_value = " padded-value "
+        with pytest.raises(ValidationError) as exc_info:
+            make_settings(base_settings, **{field_name: value})
 
-        settings = make_settings(base_settings, **{field_name: padded_value})
-
-        assert getattr(settings, field_name) == padded_value
+        errors = exc_info.value.errors()
+        assert len(errors) == 1
+        assert errors[0]["loc"] == (field_name,)
+        assert errors[0]["msg"] == (
+            f"Value error, {field_name} must not start or end with whitespace."
+        )
 
 
 class TestKeySettings:

@@ -93,10 +93,13 @@ class Settings(BaseSettings):
 
     @field_validator("JWT_ISSUER", "JWT_AUDIENCE")
     @classmethod
-    def jwt_claim_must_not_be_blank(cls, v: str, info: ValidationInfo) -> str:
-        # The value is compared with the token claim as is, so it is not trimmed here
+    def jwt_claim_must_be_exact(cls, v: str, info: ValidationInfo) -> str:
+        # Compared with the token claim as is: edge whitespace is rejected rather than trimmed,
+        # so every service reads the same value
         if not v.strip():
             raise ValueError(f"{info.field_name} must not be empty.")
+        if v != v.strip():
+            raise ValueError(f"{info.field_name} must not start or end with whitespace.")
         return v
 
     @field_validator("SESSION_MAX_DAYS")
