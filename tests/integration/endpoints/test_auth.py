@@ -2068,11 +2068,19 @@ class TestGetMeAccessToken:
             .values(revoked_at=revoked_at, revoked_reason=SessionRevocationReason.LOGOUT)
         )
 
-        response = await client.get(API_USERS_ME_URL, headers=authenticated_user["headers"])
+        with capture_logs() as logs:
+            response = await client.get(API_USERS_ME_URL, headers=authenticated_user["headers"])
 
         assert response.status_code == status.HTTP_401_UNAUTHORIZED
 
         assert_no_field_errors(response, ErrorCode.AUTHENTICATION_REQUIRED)
+        assert [log for log in logs if log["event"] == "token_rejected_session_inactive"] == [
+            {
+                "event": "token_rejected_session_inactive",
+                "session_id": str(session_id),
+                "log_level": "warning",
+            }
+        ]
 
     async def test_get_me_expired_session_unauthorized(
         self,
@@ -2108,11 +2116,21 @@ class TestGetMeAccessToken:
             {"sub": str(authenticated_user["user"]["id"]), "sid": str(other_session_id)}
         )
 
-        response = await client.get(
-            API_USERS_ME_URL,
-            headers={"Authorization": f"Bearer {token}"},
-        )
+        with capture_logs() as logs:
+            response = await client.get(
+                API_USERS_ME_URL,
+                headers={"Authorization": f"Bearer {token}"},
+            )
 
         assert response.status_code == status.HTTP_401_UNAUTHORIZED
 
         assert_no_field_errors(response, ErrorCode.AUTHENTICATION_REQUIRED)
+        assert [log for log in logs if log["event"] == "token_rejected_session_user_mismatch"] == [
+            {
+                "event": "token_rejected_session_user_mismatch",
+                "session_id": str(other_session_id),
+                "user_id": other_authenticated_user["user"]["id"],
+                "token_user_id": str(authenticated_user["user"]["id"]),
+                "log_level": "warning",
+            }
+        ]
