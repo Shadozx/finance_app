@@ -25,7 +25,6 @@ WORKDIR /app
 COPY --from=builder /opt/venv /opt/venv
 
 COPY --chown=appuser:appuser ./app ./app
-COPY --chown=appuser:appuser ./sessionwarden ./sessionwarden
 COPY --chown=appuser:appuser ./alembic ./alembic
 COPY --chown=appuser:appuser alembic.ini .
 
