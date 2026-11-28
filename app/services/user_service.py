@@ -6,6 +6,9 @@ from typing import assert_never
 from uuid import uuid4
 
 import structlog
+from sessionwarden import SessionRevocationReason
+from sessionwarden.protocols import USER_AGENT_MAX_LENGTH
+from sessionwarden.rules import INITIAL_REFRESH_GENERATION
 
 from app.core import UnitOfWork, settings, utc_now
 from app.core.error_codes import ErrorCode
@@ -21,14 +24,7 @@ from app.core.security import (
     parse_refresh_token,
     verify_refresh_token_signature,
 )
-from app.models import (
-    INITIAL_REFRESH_GENERATION,
-    USER_AGENT_MAX_LENGTH,
-    Category,
-    SessionRevocationReason,
-    User,
-    UserSession,
-)
+from app.models import Category, User, UserSession
 from app.repositories import CategoryRepository, UserRepository, UserSessionRepository
 from app.schemas import (
     PasswordUpdate,

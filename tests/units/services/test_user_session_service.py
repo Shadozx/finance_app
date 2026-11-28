@@ -3,11 +3,12 @@ from collections.abc import Callable
 from datetime import datetime, timedelta
 
 import pytest
+from sessionwarden import SessionRevocationReason
 from structlog.testing import capture_logs
 
 from app.core import UnitOfWork
 from app.core.exceptions import NotFoundException
-from app.models import SessionRevocationReason, User, UserSession
+from app.models import User, UserSession
 from app.repositories import UserSessionRepository
 from app.services import UserSessionService
 from app.services.user_session_service import SESSION_NOT_FOUND_MESSAGE

@@ -6,14 +6,16 @@ import pytest
 from fastapi import status
 from httpx import AsyncClient
 from pytest_mock import MockerFixture
+from sessionwarden import SessionRevocationReason
 from sqlalchemy import select, text, update
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 from structlog.testing import capture_logs
 
 from app.core import utc_now
 from app.core.error_codes import ErrorCode, FieldErrorCode
-from app.models import INITIAL_PASSWORD_VERSION, SessionRevocationReason, User, UserSession
+from app.models import User, UserSession
 from app.services.user_session_service import SESSION_NOT_FOUND_MESSAGE
+from tests.auth_defaults import INITIAL_PASSWORD_VERSION
 from tests.integration.endpoints.helpers import (
     CONCURRENCY_TIMEOUT_SECONDS,
     OVER_MAX_PASSWORD,

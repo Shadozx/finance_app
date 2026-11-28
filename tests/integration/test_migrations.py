@@ -7,20 +7,15 @@ from pathlib import Path
 
 import pytest
 from alembic.config import Config
+from sessionwarden import SessionRevocationReason
 from sqlalchemy import Connection, inspect, make_url, text
 from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
 from testcontainers.postgres import PostgresContainer
 
 from alembic import command
 from app.core import Base
-from app.models import (
-    INITIAL_PASSWORD_VERSION,
-    INITIAL_REFRESH_GENERATION,
-    CategoryType,
-    SessionRevocationReason,
-    TransactionKind,
-    TransactionType,
-)
+from app.models import CategoryType, TransactionKind, TransactionType
+from tests.auth_defaults import INITIAL_PASSWORD_VERSION, INITIAL_REFRESH_GENERATION
 
 ALEMBIC_INI = Path(__file__).resolve().parents[2] / "alembic.ini"
 MIGRATIONS_DATABASE = "migrations_test"

@@ -2,10 +2,11 @@ import uuid
 from datetime import datetime
 from typing import cast
 
+from sessionwarden import SessionRevocationReason
 from sqlalchemy import CursorResult, delete, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models import SessionRevocationReason, User, UserSession
+from app.models import User, UserSession
 
 
 class UserSessionRepository:

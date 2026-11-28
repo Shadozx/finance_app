@@ -4,7 +4,6 @@ from typing import TypeVar
 from uuid import UUID
 
 from app.models import (
-    INITIAL_PASSWORD_VERSION,
     Account,
     Budget,
     Category,
@@ -15,6 +14,7 @@ from app.models import (
     TransactionType,
     User,
 )
+from tests.auth_defaults import INITIAL_PASSWORD_VERSION
 
 T = TypeVar("T")
 

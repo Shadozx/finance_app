@@ -6,6 +6,9 @@ from datetime import UTC, datetime, timedelta
 import pytest
 from fastapi import status
 from pytest_mock import MockerFixture
+from sessionwarden import SessionRevocationReason
+from sessionwarden.protocols import USER_AGENT_MAX_LENGTH
+from sessionwarden.rules import INITIAL_REFRESH_GENERATION
 from structlog.testing import capture_logs
 
 from app.core import UnitOfWork, settings
@@ -22,13 +25,7 @@ from app.core.security import (
     verify_refresh_token_signature,
     verify_token,
 )
-from app.models import (
-    INITIAL_REFRESH_GENERATION,
-    USER_AGENT_MAX_LENGTH,
-    SessionRevocationReason,
-    User,
-    UserSession,
-)
+from app.models import User, UserSession
 from app.repositories import CategoryRepository, UserRepository, UserSessionRepository
 from app.schemas import PasswordUpdate, UserCreate, UserLogin, UsernameUpdate, UserResponse
 from app.services import UserService

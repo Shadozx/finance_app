@@ -8,7 +8,6 @@ from pytest_mock import MockerFixture
 from app.core import UnitOfWork, settings
 from app.core.security import Argon2Hasher, hash_refresh_secret
 from app.models import (
-    INITIAL_REFRESH_GENERATION,
     Account,
     Category,
     Currency,
@@ -40,6 +39,7 @@ from app.services import (
     UserService,
     UserSessionService,
 )
+from tests.auth_defaults import INITIAL_REFRESH_GENERATION
 from tests.units.services.helpers import (
     make_account,
     make_budget,

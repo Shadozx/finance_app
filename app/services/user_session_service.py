@@ -1,10 +1,11 @@
 from uuid import UUID
 
 import structlog
+from sessionwarden import SessionRevocationReason
 
 from app.core import UnitOfWork, utc_now
 from app.core.exceptions import NotFoundException
-from app.models import SessionRevocationReason, UserSession
+from app.models import UserSession
 from app.repositories import UserSessionRepository
 from app.schemas import Page, UserSessionResponse
 

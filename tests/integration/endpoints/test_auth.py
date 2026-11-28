@@ -9,6 +9,7 @@ from argon2.low_level import ARGON2_VERSION
 from fastapi import status
 from httpx import AsyncClient
 from pytest_mock import MockerFixture
+from sessionwarden import SessionRevocationReason
 from sqlalchemy import or_, select, update
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 from structlog.testing import capture_logs
@@ -31,17 +32,12 @@ from app.core.security import (
     password_hasher,
     verify_refresh_token_signature,
 )
-from app.models import (
-    INITIAL_REFRESH_GENERATION,
-    Category,
-    SessionRevocationReason,
-    User,
-    UserSession,
-)
+from app.models import Category, User, UserSession
 from app.repositories import UserSessionRepository
 from app.schemas.auth import REFRESH_TOKEN_MAX_LENGTH
 from app.schemas.validators import MIN_PASSWORD_LENGTH
 from app.services.default_categories import DEFAULT_CATEGORIES
+from tests.auth_defaults import INITIAL_REFRESH_GENERATION
 from tests.integration.endpoints.helpers import (
     CONCURRENCY_TIMEOUT_SECONDS,
     OVER_MAX_PASSWORD,

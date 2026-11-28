@@ -1,12 +1,13 @@
 import uuid
 from datetime import timedelta
 
+from sessionwarden import SessionRevocationReason
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core import utc_now
 from app.core.security import hash_refresh_secret
-from app.models import SessionRevocationReason, User, UserSession
+from app.models import User, UserSession
 from app.repositories import UserRepository, UserSessionRepository
 
 SESSION_TIME_OFFSET = timedelta(days=1)

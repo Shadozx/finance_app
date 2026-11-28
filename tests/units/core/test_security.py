@@ -12,6 +12,7 @@ import pytest
 from argon2 import Parameters, PasswordHasher, extract_parameters, profiles
 from argon2.low_level import ARGON2_VERSION
 from pytest_mock import MockerFixture
+from sessionwarden.rules import INITIAL_REFRESH_GENERATION
 
 from app.core.config import settings
 from app.core.security import (
@@ -32,7 +33,6 @@ from app.core.security import (
     verify_refresh_token_signature,
     verify_token,
 )
-from app.models import INITIAL_REFRESH_GENERATION
 from tests.jwt_helpers import (
     FOREIGN_AUDIENCE,
     FOREIGN_ISSUER,
