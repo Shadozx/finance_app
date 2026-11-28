@@ -15,6 +15,7 @@ dependencies = [
     "alembic~=1.18.4",
     "asyncpg~=0.31.0",
     "structlog~=25.5.0",
+    "sessionwarden[sqlalchemy]~=0.1.0",
 ]
 
 [dependency-groups]
@@ -32,6 +33,10 @@ dev = [
 [tool.uv]
 # The app is run from source, not installed as a package
 package = false
+
+[tool.uv.sources]
+# The tag and the version required above change together; uv.lock keeps the tag's commit
+sessionwarden = { git = "https://github.com/Shadozx/sessionwarden", tag = "v0.1.0" }
 
 [tool.ruff]
 line-length = 100
