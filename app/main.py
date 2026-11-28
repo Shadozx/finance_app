@@ -5,6 +5,7 @@ import uvicorn
 from fastapi import FastAPI
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
+from sessionwarden import AuthServiceBusy
 from slowapi.middleware import SlowAPIMiddleware
 from sqlalchemy.exc import IntegrityError
 from starlette.exceptions import HTTPException
@@ -22,6 +23,7 @@ from app.api.v1.endpoints import (
     transfers,
     users,
 )
+from app.core.auth import password_hasher
 from app.core.config import Environment, settings
 from app.core.exception_handlers import (
     app_exception_handler,
@@ -41,7 +43,6 @@ from app.core.middleware import (
 )
 from app.core.openapi import API_DESCRIPTION, configure_openapi, problem_response
 from app.core.rate_limiter import limiter
-from app.core.security import PasswordHashQueueFullError, password_hasher
 
 
 @asynccontextmanager
@@ -112,7 +113,7 @@ app.add_exception_handler(HTTPException, http_exception_handler)  # type: ignore
 # Starlette types handler as (Request, Exception); ours narrows to AppException —
 # safe, Starlette only dispatches matching type
 app.add_exception_handler(AppException, app_exception_handler)  # type: ignore[arg-type]
-app.add_exception_handler(PasswordHashQueueFullError, password_hash_queue_full_handler)  # type: ignore[arg-type]
+app.add_exception_handler(AuthServiceBusy, password_hash_queue_full_handler)  # type: ignore[arg-type]
 app.add_exception_handler(Exception, global_exception_handler)
 
 

@@ -5,6 +5,7 @@ import structlog
 from fastapi import Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
+from sessionwarden import AuthServiceBusy
 from sqlalchemy.exc import IntegrityError
 from starlette.exceptions import HTTPException
 
@@ -15,7 +16,6 @@ from app.core.exceptions import (
     AppException,
     ServiceUnavailableException,
 )
-from app.core.security import PasswordHashQueueFullError
 from app.schemas.error import ErrorItem, ErrorResponse
 
 logger = structlog.get_logger()
@@ -80,9 +80,7 @@ async def app_exception_handler(request: Request, exc: AppException) -> JSONResp
     )
 
 
-async def password_hash_queue_full_handler(
-    request: Request, exc: PasswordHashQueueFullError
-) -> JSONResponse:
+async def password_hash_queue_full_handler(request: Request, exc: AuthServiceBusy) -> JSONResponse:
     logger.warning("password_hash_queue_full", pending_count=exc.pending_count)
     return await app_exception_handler(
         request,

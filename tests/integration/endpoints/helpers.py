@@ -8,12 +8,12 @@ from argon2 import PasswordHasher, profiles
 from fastapi import status
 from httpx import AsyncClient, Response
 from pytest_mock import MockerFixture
+from sessionwarden import Argon2Hasher
 from sqlalchemy import text, update
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
 from app.core import verify_token
 from app.core.error_codes import ErrorCode, FieldErrorCode
-from app.core.security import Argon2Hasher
 from app.models import CategoryType, User
 from app.schemas.validators import MAX_AMOUNT, MAX_PASSWORD_LENGTH
 from tests.integration.endpoints.types import (
@@ -52,6 +52,8 @@ UNDER_MIN_BALANCE_VALUE = str(-MAX_AMOUNT - CENT)
 
 # Passes every strength rule, so only the length can reject it
 OVER_MAX_PASSWORD = ("a1" * MAX_PASSWORD_LENGTH)[: MAX_PASSWORD_LENGTH + 1]
+# Long enough for the schema; the control character is what a new password may not hold
+INVALID_CHARACTERS_PASSWORD = "Registration\u0007Password123"
 
 # Differs from the pinned parameters, so a hash made with it needs rehashing
 OUTDATED_PASSWORD_PARAMETERS = profiles.CHEAPEST

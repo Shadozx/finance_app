@@ -4,6 +4,7 @@ import pytest
 from fastapi import status
 from httpx import ASGITransport, AsyncClient
 from pytest_mock import MockerFixture
+from sessionwarden.sqlalchemy.stores import SqlAlchemyUserStore
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
@@ -11,7 +12,6 @@ from app.api.dependencies import get_session
 from app.core import Base
 from app.main import app
 from app.models import Currency
-from app.repositories import UserRepository
 from tests.integration.endpoints.helpers import (
     CLEANUP_LOCK_TIMEOUT_SECONDS,
     FirstCallGate,
@@ -38,6 +38,9 @@ from tests.integration.endpoints.types import (
 @pytest.fixture
 async def client(test_session: AsyncSession) -> AsyncGenerator[AsyncClient, None]:
     async def override_get_session():
+        # What the test wrote is committed data to the request, as in a real database: a
+        # rollback after a failed call would otherwise undo the test's own setup
+        await test_session.commit()
         yield test_session
 
     app.dependency_overrides[get_session] = override_get_session
@@ -139,10 +142,10 @@ def held_user_update(
     # Install after login; hold the first update until another request queues on its lock.
     gate = FirstCallGate()
     mocker.patch.object(
-        UserRepository,
+        SqlAlchemyUserStore,
         "update",
         autospec=True,
-        side_effect=gate.wrap(UserRepository.update),
+        side_effect=gate.wrap(SqlAlchemyUserStore.update),
     )
     return gate
 

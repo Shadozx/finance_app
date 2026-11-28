@@ -53,6 +53,9 @@ async def test_session(test_engine):
             bind=connection,
             expire_on_commit=False,
             class_=AsyncSession,
+            # Commits and rollbacks of the app work on savepoints, so a rollback after a failed
+            # call undoes only that call, and the outer transaction still discards the test's data
+            join_transaction_mode="create_savepoint",
         )
         session = session_factory()
         yield session

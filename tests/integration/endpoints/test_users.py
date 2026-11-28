@@ -14,10 +14,12 @@ from structlog.testing import capture_logs
 from app.core import utc_now
 from app.core.error_codes import ErrorCode, FieldErrorCode
 from app.models import User, UserSession
+from app.services.user_service import PASSWORD_INVALID_CHARACTERS_MESSAGE
 from app.services.user_session_service import SESSION_NOT_FOUND_MESSAGE
 from tests.auth_defaults import INITIAL_PASSWORD_VERSION
 from tests.integration.endpoints.helpers import (
     CONCURRENCY_TIMEOUT_SECONDS,
+    INVALID_CHARACTERS_PASSWORD,
     OVER_MAX_PASSWORD,
     FirstCallGate,
     assert_field_error,
@@ -637,6 +639,26 @@ class TestUpdatePassword:
 
         assert response.status_code == status.HTTP_422_UNPROCESSABLE_CONTENT
         assert_validation_error(response, ["body", "new_password"], FieldErrorCode.SAME_AS_CURRENT)
+
+    async def test_update_password_new_password_with_invalid_characters_rejected(
+        self, client: AsyncClient, authenticated_user: AuthenticatedUser
+    ):
+        response = await client.put(
+            API_USERS_ME_UPDATE_PASSWORD,
+            json={
+                "current_password": authenticated_user["user"]["password"],
+                "new_password": INVALID_CHARACTERS_PASSWORD,
+            },
+            headers=authenticated_user["headers"],
+        )
+
+        assert response.status_code == status.HTTP_422_UNPROCESSABLE_CONTENT
+        assert_field_error(
+            response,
+            ErrorCode.VALIDATION_FAILED,
+            ["body", "new_password"],
+            detail=PASSWORD_INVALID_CHARACTERS_MESSAGE,
+        )
 
     @pytest.mark.parametrize(
         "field",

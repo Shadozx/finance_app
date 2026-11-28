@@ -9,6 +9,7 @@ from fastapi.exceptions import RequestValidationError
 from httpx import ASGITransport, AsyncClient
 from pydantic import BaseModel, Field, ValidationError
 from pytest_mock import MockerFixture
+from sessionwarden import AuthServiceBusy
 from sqlalchemy.exc import IntegrityError
 from starlette.exceptions import HTTPException
 from structlog.testing import capture_logs
@@ -33,7 +34,6 @@ from app.core.exceptions import (
     ValidationException,
     ValueExistsException,
 )
-from app.core.security import PasswordHashQueueFullError
 from app.main import app
 
 
@@ -55,7 +55,7 @@ async def test_app_exception_handler_preserves_headers(http_request: Request, ex
 
 async def test_password_hash_queue_full_handler_returns_unavailable_and_logs_count():
     pending_count = 22
-    exception = PasswordHashQueueFullError(pending_count)
+    exception = AuthServiceBusy(pending_count)
     overloaded_path = "/overloaded"
     test_app = FastAPI(exception_handlers=app.exception_handlers)
 

@@ -1,6 +1,7 @@
 import asyncio
 import json
 import uuid
+from dataclasses import replace
 from datetime import datetime, timedelta
 
 import pytest
@@ -10,12 +11,14 @@ from fastapi import status
 from httpx import AsyncClient
 from pytest_mock import MockerFixture
 from sessionwarden import SessionRevocationReason
+from sessionwarden.sqlalchemy.stores import SqlAlchemySessionStore
 from sqlalchemy import or_, select, update
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 from structlog.testing import capture_logs
 
 from app.api.v1.endpoints.auth import REFRESH_REQUESTS_PER_MINUTE
 from app.core import create_access_token, settings, utc_now, verify_token
+from app.core.auth import auth_config, password_hasher
 from app.core.error_codes import ErrorCode, FieldErrorCode
 from app.core.rate_limiter import limiter
 from app.core.security import (
@@ -29,17 +32,17 @@ from app.core.security import (
     derive_refresh_secret,
     hash_refresh_secret,
     parse_refresh_token,
-    password_hasher,
     verify_refresh_token_signature,
 )
 from app.models import Category, User, UserSession
-from app.repositories import UserSessionRepository
 from app.schemas.auth import REFRESH_TOKEN_MAX_LENGTH
 from app.schemas.validators import MIN_PASSWORD_LENGTH
 from app.services.default_categories import DEFAULT_CATEGORIES
+from app.services.user_service import PASSWORD_INVALID_CHARACTERS_MESSAGE
 from tests.auth_defaults import INITIAL_REFRESH_GENERATION
 from tests.integration.endpoints.helpers import (
     CONCURRENCY_TIMEOUT_SECONDS,
+    INVALID_CHARACTERS_PASSWORD,
     OVER_MAX_PASSWORD,
     FirstCallGate,
     assert_field_error,
@@ -262,6 +265,19 @@ class TestRegister:
 
         assert response.status_code == status.HTTP_409_CONFLICT
         assert_field_error(response, ErrorCode.ALREADY_EXISTS, ["body", "email"])
+
+    async def test_register_password_with_invalid_characters_rejected(self, client: AsyncClient):
+        payload = register_payload(password=INVALID_CHARACTERS_PASSWORD)
+
+        response = await client.post(API_AUTH_REGISTER_URL, json=payload)
+
+        assert response.status_code == status.HTTP_422_UNPROCESSABLE_CONTENT
+        assert_field_error(
+            response,
+            ErrorCode.VALIDATION_FAILED,
+            ["body", "password"],
+            detail=PASSWORD_INVALID_CHARACTERS_MESSAGE,
+        )
 
     @pytest.mark.parametrize(
         "duplicate",
@@ -1080,7 +1096,7 @@ class TestRefresh:
         login_tokens: dict[str, str],
     ):
         now = utc_now()
-        mocker.patch("app.services.user_service.utc_now", return_value=now)
+        mocker.patch("app.core.auth.utc_now", return_value=now)
         response = await client.post(
             API_AUTH_REFRESH_URL, json={"refresh_token": login_tokens["refresh_token"]}
         )
@@ -1616,15 +1632,17 @@ class TestRefreshConcurrency:
         # The window must not be shorter than the longest wait of the second request, or a slow
         # run would take its replay for a reuse and revoke the session
         mocker.patch(
-            "app.services.user_service.settings.REFRESH_TOKEN_REUSE_GRACE_SECONDS",
-            CONCURRENCY_TIMEOUT_SECONDS,
+            "app.core.auth.auth_config",
+            replace(
+                auth_config, refresh_reuse_grace=timedelta(seconds=CONCURRENCY_TIMEOUT_SECONDS)
+            ),
         )
         gate = FirstCallGate()
         mocker.patch.object(
-            UserSessionRepository,
+            SqlAlchemySessionStore,
             "update",
             autospec=True,
-            side_effect=gate.wrap(UserSessionRepository.update),
+            side_effect=gate.wrap(SqlAlchemySessionStore.update),
         )
 
         return gate
@@ -1668,7 +1686,7 @@ class TestRefreshConcurrency:
         refresh_matches = sorted(
             log["match"] for log in logs if log["event"] == "user_session_refresh_success"
         )
-        assert refresh_matches == ["current", "previous_in_grace"]
+        assert refresh_matches == ["CURRENT", "PREVIOUS_IN_GRACE"]
         stored_session = await self.stored_session(independent_session_factory, session_id)
         assert stored_session.refresh_generation == GENERATION_AFTER_ONE_REFRESH
         assert stored_session.revoked_at is None
@@ -1712,8 +1730,8 @@ class TestRefreshConcurrency:
             log["match"] for log in logs if log["event"] == "user_session_refresh_success"
         ]
         logout_matches = [log["match"] for log in logs if log["event"] == "user_logout_success"]
-        assert refresh_matches == ["current"]
-        assert logout_matches == ["previous_in_grace"]
+        assert refresh_matches == ["CURRENT"]
+        assert logout_matches == ["PREVIOUS_IN_GRACE"]
 
     async def test_refresh_after_concurrent_logout_unauthorized(
         self,
@@ -1741,7 +1759,7 @@ class TestRefreshConcurrency:
         revoked_session_events = [
             log for log in logs if log["event"] == "refresh_token_used_on_revoked_session"
         ]
-        assert logout_matches == ["current"]
+        assert logout_matches == ["CURRENT"]
         assert len(revoked_session_events) == 1
 
 
@@ -1891,11 +1909,13 @@ class TestGetMeAccessToken:
     # of them is rejected for that claim alone
     @pytest.fixture
     def valid_claims(self, authenticated_user: AuthenticatedUser) -> dict[str, str | float]:
-        expires_at = utc_now() + timedelta(minutes=settings.ACCESS_TOKEN_EXPIRE_MINUTES)
+        issued_at = utc_now()
+        expires_at = issued_at + timedelta(minutes=settings.ACCESS_TOKEN_EXPIRE_MINUTES)
 
         return {
             "sub": str(authenticated_user["user"]["id"]),
             "sid": str(session_id_from_headers(authenticated_user["headers"])),
+            "iat": issued_at.timestamp(),
             "exp": expires_at.timestamp(),
             "iss": settings.JWT_ISSUER,
             "aud": settings.JWT_AUDIENCE,

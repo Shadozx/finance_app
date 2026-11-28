@@ -1,14 +1,13 @@
-import uuid
 from dataclasses import dataclass
 
-import structlog
 from fastapi import Depends
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
+from sessionwarden import InvalidToken
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core import UnitOfWork, get_session, utc_now, verify_token
+from app.core import UnitOfWork, get_session
+from app.core.auth import AppAuthService, build_auth
 from app.core.exceptions import AuthenticationException
-from app.core.security import password_hasher
 from app.models import User, UserSession
 from app.repositories import (
     AccountRepository,
@@ -20,7 +19,6 @@ from app.repositories import (
     TransactionTemplateRepository,
     TransactionTemplateSplitRepository,
     UserRepository,
-    UserSessionRepository,
 )
 from app.services import (
     AccountService,
@@ -36,33 +34,30 @@ from app.services import (
 )
 
 
+def get_auth_service(session: AsyncSession = Depends(get_session)) -> AppAuthService:
+    return build_auth(session)
+
+
 def get_user_service(
     session: AsyncSession = Depends(get_session),
+    auth_service: AppAuthService = Depends(get_auth_service),
 ) -> UserService:
     user_repository = UserRepository(session)
     unit_of_work = UnitOfWork(session)
     category_repository = CategoryRepository(session)
-    user_session_repository = UserSessionRepository(session)
 
     return UserService(
         user_repository=user_repository,
         unit_of_work=unit_of_work,
         category_repository=category_repository,
-        user_session_repository=user_session_repository,
-        password_hasher=password_hasher,
+        auth_service=auth_service,
     )
 
 
 def get_user_session_service(
-    session: AsyncSession = Depends(get_session),
+    auth_service: AppAuthService = Depends(get_auth_service),
 ) -> UserSessionService:
-    user_session_repository = UserSessionRepository(session)
-    unit_of_work = UnitOfWork(session)
-
-    return UserSessionService(
-        user_session_repository=user_session_repository,
-        unit_of_work=unit_of_work,
-    )
+    return UserSessionService(auth_service=auth_service)
 
 
 def get_category_service(
@@ -174,8 +169,6 @@ def get_transfer_service(
     )
 
 
-logger = structlog.get_logger()
-
 security = HTTPBearer(auto_error=False)
 
 
@@ -187,44 +180,16 @@ class AuthContext:
 
 async def get_auth_context(
     credentials: HTTPAuthorizationCredentials | None = Depends(security),
-    session: AsyncSession = Depends(get_session),
+    auth_service: AppAuthService = Depends(get_auth_service),
 ) -> AuthContext:
     if not credentials:
         raise AuthenticationException("Authorization header missing")
 
+    # The library logs why a token is turned down; the client only learns that it was
     try:
-        payload = verify_token(credentials.credentials)
-    except ValueError as err:
+        user, user_session = await auth_service.resolve_access_token(credentials.credentials)
+    except InvalidToken as err:
         raise AuthenticationException("Invalid or expired token") from err
-
-    sid = payload.get("sid")
-
-    if not isinstance(sid, str):
-        raise AuthenticationException("Invalid or expired token")
-
-    try:
-        session_id = uuid.UUID(sid)
-    except ValueError as err:
-        raise AuthenticationException("Invalid or expired token") from err
-
-    found = await UserSessionRepository(session).get_active_with_user(session_id, utc_now())
-
-    if found is None:
-        logger.warning("token_rejected_session_inactive", session_id=str(session_id))
-
-        raise AuthenticationException("Invalid or expired token")
-
-    user_session, user = found
-
-    if payload.get("sub") != str(user_session.user_id):
-        logger.warning(
-            "token_rejected_session_user_mismatch",
-            session_id=str(session_id),
-            user_id=user_session.user_id,
-            token_user_id=payload.get("sub"),
-        )
-
-        raise AuthenticationException("Invalid or expired token")
 
     return AuthContext(user=user, user_session=user_session)
 
