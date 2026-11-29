@@ -1,8 +1,8 @@
 from datetime import datetime
 
 from pydantic import BaseModel, ConfigDict, EmailStr, ValidationInfo, field_validator
+from sessionwarden import normalize_email
 
-from app.core.email_policy import normalize_email
 from app.core.error_codes import FieldErrorCode
 from app.schemas.validators import (
     email_address_validator,

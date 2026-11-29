@@ -12,7 +12,6 @@ from sessionwarden import Argon2Hasher
 from sqlalchemy import text, update
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
-from app.core import verify_token
 from app.core.error_codes import ErrorCode, FieldErrorCode
 from app.models import CategoryType, User
 from app.schemas.validators import MAX_AMOUNT, MAX_PASSWORD_LENGTH
@@ -24,6 +23,7 @@ from tests.integration.endpoints.types import (
     TransferData,
     UserData,
 )
+from tests.token_helpers import verify_token
 
 T = TypeVar("T")
 U = TypeVar("U")

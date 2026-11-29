@@ -6,10 +6,15 @@ from typing import Any, LiteralString, cast
 
 from pydantic import ValidationInfo
 from pydantic_core import PydanticCustomError
+from sessionwarden import (
+    MAX_PASSWORD_LENGTH,
+    is_supported_email,
+    normalize_email,
+    normalize_password,
+)
 
-from app.core.email_policy import is_supported_email, normalize_email
+from app.core.auth import MIN_PASSWORD_LENGTH
 from app.core.error_codes import FieldErrorCode
-from app.core.password_policy import normalize_password
 
 USERNAME_PATTERN = re.compile(r"^[a-zA-Z0-9_]+$")
 
@@ -18,10 +23,6 @@ MAX_DATE_RANGE_DAYS = 365
 MAX_DESCRIPTION_LENGTH = 1024
 
 MAX_NAME_LENGTH = 100
-
-# Long enough for passphrases and generated passwords
-MAX_PASSWORD_LENGTH = 128
-MIN_PASSWORD_LENGTH = 15
 
 # Shared by transactions and templates so the two limits cannot drift apart
 MAX_SPLITS = 50

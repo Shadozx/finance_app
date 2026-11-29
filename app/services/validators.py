@@ -343,30 +343,6 @@ async def validate_user(
     return user
 
 
-async def validate_user_for_update(
-    user_repository: UserRepository,
-    user_id: int,
-) -> User:
-    """
-    Validate that the user from the token still exists and lock its row.
-
-    Args:
-        user_repository: Repository to fetch user
-        user_id: User id taken from the JWT token
-
-    Returns:
-        Validated User instance, locked until the transaction ends
-
-    Raises:
-        AuthenticationException: User no longer exists. 401 for the same
-            reason as in validate_user.
-    """
-    user = await user_repository.get_by_id_for_update(user_id)
-    if user is None:
-        raise AuthenticationException(USER_NO_LONGER_EXISTS_MESSAGE)
-    return user
-
-
 async def validate_account(
     account_repository: AccountRepository,
     user_id: int,

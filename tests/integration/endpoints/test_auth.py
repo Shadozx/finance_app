@@ -17,29 +17,24 @@ from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 from structlog.testing import capture_logs
 
 from app.api.v1.endpoints.auth import REFRESH_REQUESTS_PER_MINUTE
-from app.core import create_access_token, settings, utc_now, verify_token
+from app.core import settings, utc_now
 from app.core.auth import auth_config, password_hasher
 from app.core.error_codes import ErrorCode, FieldErrorCode
 from app.core.rate_limiter import limiter
-from app.core.security import (
+from app.models import Category, User, UserSession
+from app.schemas.auth import REFRESH_TOKEN_MAX_LENGTH
+from app.schemas.validators import MIN_PASSWORD_LENGTH
+from app.services.default_categories import DEFAULT_CATEGORIES
+from app.services.user_service import PASSWORD_INVALID_CHARACTERS_MESSAGE
+from tests.auth_defaults import (
     ARGON2_HASH_LENGTH_BYTES,
     ARGON2_MEMORY_COST_KIB,
     ARGON2_PARALLELISM,
     ARGON2_SALT_LENGTH_BYTES,
     ARGON2_TIME_COST,
     ARGON2_TYPE,
-    create_refresh_token,
-    derive_refresh_secret,
-    hash_refresh_secret,
-    parse_refresh_token,
-    verify_refresh_token_signature,
+    INITIAL_REFRESH_GENERATION,
 )
-from app.models import Category, User, UserSession
-from app.schemas.auth import REFRESH_TOKEN_MAX_LENGTH
-from app.schemas.validators import MIN_PASSWORD_LENGTH
-from app.services.default_categories import DEFAULT_CATEGORIES
-from app.services.user_service import PASSWORD_INVALID_CHARACTERS_MESSAGE
-from tests.auth_defaults import INITIAL_REFRESH_GENERATION
 from tests.integration.endpoints.helpers import (
     CONCURRENCY_TIMEOUT_SECONDS,
     INVALID_CHARACTERS_PASSWORD,
@@ -64,6 +59,15 @@ from tests.jwt_helpers import (
     encode_test_jwt,
     read_jwt_claims,
     without_claim,
+)
+from tests.token_helpers import (
+    create_access_token,
+    create_refresh_token,
+    derive_refresh_secret,
+    hash_refresh_secret,
+    parse_refresh_token,
+    verify_refresh_token_signature,
+    verify_token,
 )
 
 API_AUTH_REGISTER_URL = "/api/v1/auth/register"

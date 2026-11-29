@@ -13,7 +13,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.clock import utc_now
 from app.core.config import settings
 from app.models import User, UserSession
-from app.schemas.validators import MIN_PASSWORD_LENGTH
+
+# No mandatory character classes; the library takes 15 as its floor
+MIN_PASSWORD_LENGTH = 15
 
 auth_config = AuthConfig(
     secret_key=settings.SECRET_KEY,
