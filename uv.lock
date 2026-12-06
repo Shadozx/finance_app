@@ -319,7 +319,7 @@ requires-dist = [
     { name = "fastapi", specifier = "~=0.116.0" },
     { name = "pydantic", extras = ["email"], specifier = "~=2.10.3" },
     { name = "pydantic-settings", specifier = "~=2.12.0" },
-    { name = "sessionwarden", extras = ["sqlalchemy"], git = "https://github.com/Shadozx/sessionwarden?tag=v0.1.0" },
+    { name = "sessionwarden", extras = ["sqlalchemy"], git = "https://github.com/Shadozx/sessionwarden?tag=v0.2.0" },
     { name = "slowapi", specifier = "~=0.1.9" },
     { name = "sqlalchemy", specifier = "~=2.0.41" },
     { name = "structlog", specifier = "~=25.5.0" },
@@ -746,8 +746,8 @@ wheels = [
 
 [[package]]
 name = "sessionwarden"
-version = "0.1.0"
-source = { git = "https://github.com/Shadozx/sessionwarden?tag=v0.1.0#529b480264443dc890d5b432bd138460d88ecc03" }
+version = "0.2.0"
+source = { git = "https://github.com/Shadozx/sessionwarden?tag=v0.2.0#39664caaf1ad8143b756776acd55ba56a7a822c7" }
 dependencies = [
     { name = "argon2-cffi" },
     { name = "precis-i18n" },
