@@ -6,7 +6,7 @@ Not re-exported from app.core: it imports the models, which import app.core them
 from datetime import timedelta
 from typing import TypeAlias
 
-from sessionwarden import Argon2Hasher, AuthConfig, AuthService
+from sessionwarden import MIN_PASSWORD_LENGTH_FLOOR, Argon2Hasher, AuthConfig, AuthService
 from sessionwarden.sqlalchemy import build_auth_service
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -14,8 +14,8 @@ from app.core.clock import utc_now
 from app.core.config import settings
 from app.models import User, UserSession
 
-# No mandatory character classes; the library takes 15 as its floor
-MIN_PASSWORD_LENGTH = 15
+# No mandatory character classes; the floor the library allows
+MIN_PASSWORD_LENGTH = MIN_PASSWORD_LENGTH_FLOOR
 
 auth_config = AuthConfig(
     secret_key=settings.SECRET_KEY,
