@@ -6,7 +6,7 @@ import pytest
 from fastapi import status
 from httpx import AsyncClient
 from pytest_mock import MockerFixture
-from sessionwarden import SessionRevocationReason
+from sessionwarden import MAX_SESSION_PAGE_LIMIT, MAX_SESSION_PAGE_OFFSET, SessionRevocationReason
 from sqlalchemy import select, text, update
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 from structlog.testing import capture_logs
@@ -164,6 +164,23 @@ class TestGetSessions:
         assert response.json()["items"] == []
         assert response.json()["has_more"] is False
 
+    async def test_get_sessions_max_offset_returns_empty_page(
+        self,
+        client: AsyncClient,
+        authenticated_user: AuthenticatedUser,
+    ):
+        response = await client.get(
+            API_USERS_ME_SESSIONS,
+            params={"offset": MAX_SESSION_PAGE_OFFSET},
+            headers=authenticated_user["headers"],
+        )
+
+        assert response.status_code == status.HTTP_200_OK
+        body = response.json()
+        assert body["items"] == []
+        assert body["offset"] == MAX_SESSION_PAGE_OFFSET
+        assert body["has_more"] is False
+
     async def test_get_sessions_expired_session_excluded(
         self,
         client: AsyncClient,
@@ -188,8 +205,19 @@ class TestGetSessions:
         "field, value, code",
         [
             pytest.param("limit", 0, FieldErrorCode.GREATER_THAN_EQUAL, id="zero_limit"),
-            pytest.param("limit", 501, FieldErrorCode.LESS_THAN_EQUAL, id="limit_over_max"),
+            pytest.param(
+                "limit",
+                MAX_SESSION_PAGE_LIMIT + 1,
+                FieldErrorCode.LESS_THAN_EQUAL,
+                id="limit_over_max",
+            ),
             pytest.param("offset", -1, FieldErrorCode.GREATER_THAN_EQUAL, id="negative_offset"),
+            pytest.param(
+                "offset",
+                MAX_SESSION_PAGE_OFFSET + 1,
+                FieldErrorCode.LESS_THAN_EQUAL,
+                id="offset_over_max",
+            ),
         ],
     )
     async def test_get_sessions_invalid_pagination_rejected(

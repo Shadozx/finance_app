@@ -1,6 +1,7 @@
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, Query, Request, status
+from sessionwarden import MAX_SESSION_PAGE_LIMIT, MAX_SESSION_PAGE_OFFSET
 
 from app.api.dependencies import (
     AuthContext,
@@ -51,8 +52,9 @@ async def update_password(
 
 @router.get("/me/sessions", response_model=Page[UserSessionResponse])
 async def get_sessions(
-    limit: int = Query(200, ge=1, le=500),
-    offset: int = Query(0, ge=0),
+    limit: int = Query(200, ge=1, le=MAX_SESSION_PAGE_LIMIT),
+    # sessionwarden refuses a larger offset with ValueError, which would surface as a 500
+    offset: int = Query(0, ge=0, le=MAX_SESSION_PAGE_OFFSET),
     context: AuthContext = Depends(get_auth_context),
     user_session_service: UserSessionService = Depends(get_user_session_service),
 ):
