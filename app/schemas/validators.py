@@ -11,6 +11,7 @@ from sessionwarden import (
     is_supported_email,
     normalize_email,
     normalize_password,
+    password_length,
 )
 
 from app.core.auth import MIN_PASSWORD_LENGTH
@@ -61,19 +62,18 @@ def name_validator(name: str, entity: str) -> str:
 
 
 def password_max_length_validator(password: str) -> str:
-    # Normalize first, so the length is counted on the form that gets hashed
-    password = normalize_password(password)
-
+    # Counted on the form that gets hashed. password_length does not normalize a string too long
+    # to be a password at all, which would hold up the event loop for a body of megabytes.
     # The only rule for a password being checked rather than set: strength rules
     # may tighten later and must not lock out existing users
-    if len(password) > MAX_PASSWORD_LENGTH:
+    if password_length(password) > MAX_PASSWORD_LENGTH:
         raise field_error(
             FieldErrorCode.STRING_TOO_LONG,
             "Password must be at most {max_length} characters",
             {"max_length": MAX_PASSWORD_LENGTH},
         )
 
-    return password
+    return normalize_password(password)
 
 
 def password_validator(password: str) -> str:

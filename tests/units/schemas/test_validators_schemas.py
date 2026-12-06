@@ -3,8 +3,11 @@ from decimal import Decimal
 
 import pytest
 from pydantic import ValidationError
+from pytest_mock import MockerFixture
+from sessionwarden import MAX_PASSWORD_LENGTH_BEFORE_NORMALIZATION
 
 from app.core.error_codes import FieldErrorCode
+from app.schemas import validators
 from app.schemas.user import PasswordUpdate
 from app.schemas.validators import (
     MAX_AMOUNT,
@@ -146,6 +149,18 @@ class TestPasswordMaxLengthValidator:
     def test_long_password_rejected(self):
         with pytest.raises(ValueError, match="Password must be at most"):
             password_max_length_validator("a" * (MAX_PASSWORD_LENGTH + 1))
+
+    def test_password_too_long_to_normalize_rejected_without_normalizing(
+        self, mocker: MockerFixture
+    ):
+        """Normalizing a body of megabytes would hold up the event loop."""
+        normalize_spy = mocker.spy(validators, "normalize_password")
+        password = "a" * (MAX_PASSWORD_LENGTH_BEFORE_NORMALIZATION + 1)
+
+        with pytest.raises(ValueError, match="Password must be at most"):
+            password_max_length_validator(password)
+
+        normalize_spy.assert_not_called()
 
 
 class TestPasswordUpdate:
