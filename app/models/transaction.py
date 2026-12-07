@@ -65,7 +65,7 @@ class Transaction(Base, TimestampMixin):
         CheckConstraint(
             "settled_amount >= 0", name="check_transaction_settled_amount_non_negative"
         ),
-        Index("ix_transactions_user_id_date", "user_id", "date"),
+        Index("ix_transactions_user_id_date_id", "user_id", "date", "id"),
         Index("ix_transactions_account_id_date", "account_id", "date"),
         Index("ix_transactions_category_id", "category_id"),
         Index("ix_transactions_transfer_group_id", "transfer_group_id"),
