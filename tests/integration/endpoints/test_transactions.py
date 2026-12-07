@@ -35,6 +35,65 @@ from tests.integration.endpoints.types import (
 
 API_TRANSACTIONS = "/api/v1/transactions"
 
+# Pydantic's own code for an unknown query parameter; it is not in FieldErrorCode
+EXTRA_FORBIDDEN = "extra_forbidden"
+
+# More pages than any test here creates rows for
+MAX_WALKED_PAGES = 20
+
+
+async def get_page(client: AsyncClient, headers: dict[str, str], **params: object) -> dict:
+    response = await client.get(API_TRANSACTIONS, params=params, headers=headers)
+
+    assert response.status_code == status.HTTP_200_OK
+
+    return response.json()
+
+
+async def get_all_pages(client: AsyncClient, headers: dict[str, str], **params: object) -> list:
+    pages = [await get_page(client, headers, **params)]
+
+    # A cursor that does not move forward (the repository comparing with `<=`, say) hands out the
+    # same row forever; the bound turns that into a failure instead of a hung test run
+    while pages[-1]["next_cursor"] is not None:
+        assert len(pages) < MAX_WALKED_PAGES, "the cursor never reached the last page"
+
+        pages.append(await get_page(client, headers, **params, cursor=pages[-1]["next_cursor"]))
+
+    return pages
+
+
+async def delete_transaction(
+    client: AsyncClient, transaction_id: int, headers: dict[str, str]
+) -> None:
+    response = await client.delete(f"{API_TRANSACTIONS}/{transaction_id}", headers=headers)
+
+    assert response.status_code == status.HTTP_204_NO_CONTENT
+
+
+async def create_transactions_on(
+    client: AsyncClient,
+    headers: dict[str, str],
+    account_id: int,
+    currency_code: str,
+    dates: list[str],
+) -> list[TransactionData]:
+    return [
+        await create_transaction(
+            client,
+            transaction_payload(date=day, currency_code=currency_code, account_id=account_id),
+            headers,
+        )
+        for day in dates
+    ]
+
+
+def listing_order(transactions: list[TransactionData]) -> list[int]:
+    # The order of the list: newest date first, the larger id first within a date
+    ordered = sorted(transactions, key=lambda t: (t["date"], t["id"]), reverse=True)
+
+    return [transaction["id"] for transaction in ordered]
+
 
 @pytest.fixture
 async def second_category(
@@ -1434,64 +1493,41 @@ class TestGetTransactions:
         assert len(returned_ids) == limit
         assert returned_ids.issubset(all_ids)
 
-    async def test_get_transactions_pagination_offset(
+    async def test_get_transactions_pagination_cursor_success(
         self,
         client: AsyncClient,
         authenticated_user: AuthenticatedUser,
         created_transaction: TransactionData,
         active_currency: CurrencyData,
     ):
-        await create_transaction(
+        for description in ("Second transaction", "Third transaction"):
+            await create_transaction(
+                client,
+                transaction_payload(
+                    currency_code=active_currency["code"],
+                    description=description,
+                    account_id=created_transaction["account_id"],
+                ),
+                authenticated_user["headers"],
+            )
+
+        all_body = await get_page(client, authenticated_user["headers"])
+
+        assert len(all_body["items"]) == 3
+
+        limit = 1
+        first_body = await get_page(client, authenticated_user["headers"], limit=limit)
+
+        second_body = await get_page(
             client,
-            transaction_payload(
-                amount="200.00",
-                currency_code=active_currency["code"],
-                description="Second transaction",
-                account_id=created_transaction["account_id"],
-            ),
             authenticated_user["headers"],
+            limit=limit,
+            cursor=first_body["next_cursor"],
         )
 
-        await create_transaction(
-            client,
-            transaction_payload(
-                amount="300.00",
-                currency_code=active_currency["code"],
-                description="Third transaction",
-                account_id=created_transaction["account_id"],
-            ),
-            authenticated_user["headers"],
-        )
-
-        all_response = await client.get(
-            API_TRANSACTIONS,
-            headers=authenticated_user["headers"],
-        )
-
-        assert all_response.status_code == status.HTTP_200_OK
-
-        all_transactions = all_response.json()["items"]
-
-        assert len(all_transactions) == 3
-
-        offset = 1
-
-        offset_response = await client.get(
-            API_TRANSACTIONS,
-            params={"offset": offset},
-            headers=authenticated_user["headers"],
-        )
-
-        assert offset_response.status_code == status.HTTP_200_OK
-
-        offset_transactions = offset_response.json()["items"]
-
-        assert len(offset_transactions) == len(all_transactions) - offset
-
-        all_ids = {transaction["id"] for transaction in all_transactions}
-        offset_ids = {transaction["id"] for transaction in offset_transactions}
-
-        assert offset_ids.issubset(all_ids)
+        assert [item["id"] for item in first_body["items"]] == [all_body["items"][0]["id"]]
+        assert [item["id"] for item in second_body["items"]] == [all_body["items"][1]["id"]]
+        assert second_body["next_cursor"] is not None
 
     async def test_get_transactions_pagination_envelope(
         self,
@@ -1512,10 +1548,9 @@ class TestGetTransactions:
         )
 
         limit = 1
-        offset = 0
         response = await client.get(
             API_TRANSACTIONS,
-            params={"limit": limit, "offset": offset},
+            params={"limit": limit},
             headers=authenticated_user["headers"],
         )
 
@@ -1523,29 +1558,43 @@ class TestGetTransactions:
 
         body = response.json()
 
-        assert set(body) == {"items", "limit", "offset", "has_more"}
+        assert set(body) == {"items", "limit", "next_cursor"}
         assert body["limit"] == limit
-        assert body["offset"] == offset
-        assert body["has_more"] is True
+        assert body["next_cursor"] is not None
         assert len(body["items"]) == limit
 
-    async def test_get_transactions_offset_beyond_range_returns_empty_page(
+    async def test_get_transactions_cursor_after_last_row_returns_empty_page(
         self,
         client: AsyncClient,
         authenticated_user: AuthenticatedUser,
+        created_transaction: TransactionData,
+        active_currency: CurrencyData,
     ):
-        response = await client.get(
-            API_TRANSACTIONS,
-            params={"offset": 100},
-            headers=authenticated_user["headers"],
+        await create_transaction(
+            client,
+            transaction_payload(
+                currency_code=active_currency["code"],
+                account_id=created_transaction["account_id"],
+            ),
+            authenticated_user["headers"],
         )
 
-        assert response.status_code == status.HTTP_200_OK
+        # Same date, so the newer id comes first and the fixture transaction is the last row
+        first_body = await get_page(client, authenticated_user["headers"], limit=1)
 
-        body = response.json()
+        assert first_body["items"][0]["id"] != created_transaction["id"]
+
+        await delete_transaction(client, created_transaction["id"], authenticated_user["headers"])
+
+        body = await get_page(
+            client,
+            authenticated_user["headers"],
+            limit=1,
+            cursor=first_body["next_cursor"],
+        )
 
         assert body["items"] == []
-        assert body["has_more"] is False
+        assert body["next_cursor"] is None
 
     async def test_get_transactions_transfer_sides_with_counterpart(
         self,
@@ -1885,7 +1934,7 @@ class TestGetTransactionsFilters:
         body = response.json()
 
         assert len(body["items"]) == limit
-        assert body["has_more"] is False
+        assert body["next_cursor"] is None
 
     async def test_get_transactions_filter_by_start_date(
         self,
@@ -2179,20 +2228,33 @@ class TestPaginationBoundaries:
         assert response.status_code == status.HTTP_422_UNPROCESSABLE_CONTENT
         assert response.json()["errors"][0]["loc"] == ["query", "limit"]
 
-    async def test_get_transactions_negative_offset_fails(
+    @pytest.mark.parametrize(
+        "offset",
+        [
+            pytest.param(0, id="offset_zero"),
+            pytest.param(20, id="offset_positive"),
+            pytest.param(-1, id="offset_negative"),
+        ],
+    )
+    async def test_get_transactions_offset_rejected(
         self,
         client: AsyncClient,
         authenticated_user: AuthenticatedUser,
+        offset: int,
     ):
-        negative_offset = -1
         response = await client.get(
             API_TRANSACTIONS,
-            params={"offset": negative_offset},
+            params={"offset": offset},
             headers=authenticated_user["headers"],
         )
 
         assert response.status_code == status.HTTP_422_UNPROCESSABLE_CONTENT
-        assert response.json()["errors"][0]["loc"] == ["query", "offset"]
+
+        body = response.json()
+
+        assert len(body["errors"]) == 1
+        assert body["errors"][0]["loc"] == ["query", "offset"]
+        assert body["errors"][0]["code"] == EXTRA_FORBIDDEN
 
     @pytest.mark.parametrize(
         "params, reason",
@@ -2229,6 +2291,268 @@ class TestPaginationBoundaries:
         )
 
         assert response.status_code == status.HTTP_200_OK
+
+
+class TestGetTransactionsCursor:
+    async def test_get_transactions_all_pages_return_each_transaction_once_in_order(
+        self,
+        client: AsyncClient,
+        authenticated_user: AuthenticatedUser,
+        created_account: AccountData,
+        active_currency: CurrencyData,
+    ):
+        dates = ["2026-03-05", "2026-03-01", "2026-03-09", "2026-03-03", "2026-03-07"]
+        created = await create_transactions_on(
+            client,
+            authenticated_user["headers"],
+            created_account["id"],
+            active_currency["code"],
+            dates,
+        )
+        limit = 2
+
+        pages = await get_all_pages(client, authenticated_user["headers"], limit=limit)
+
+        returned_ids = [item["id"] for page in pages for item in page["items"]]
+        full_pages, last_page_size = divmod(len(dates), limit)
+
+        assert returned_ids == listing_order(created)
+        assert [len(page["items"]) for page in pages] == [limit] * full_pages + [last_page_size]
+        assert all(page["limit"] == limit for page in pages)
+
+    async def test_get_transactions_same_date_across_page_boundary_success(
+        self,
+        client: AsyncClient,
+        authenticated_user: AuthenticatedUser,
+        created_account: AccountData,
+        active_currency: CurrencyData,
+    ):
+        same_day = "2026-03-05"
+        created = await create_transactions_on(
+            client,
+            authenticated_user["headers"],
+            created_account["id"],
+            active_currency["code"],
+            [same_day] * 5,
+        )
+
+        pages = await get_all_pages(client, authenticated_user["headers"], limit=2)
+
+        returned_ids = [item["id"] for page in pages for item in page["items"]]
+
+        assert returned_ids == listing_order(created)
+
+    async def test_get_transactions_new_transaction_between_pages_no_duplicate(
+        self,
+        client: AsyncClient,
+        authenticated_user: AuthenticatedUser,
+        created_account: AccountData,
+        active_currency: CurrencyData,
+    ):
+        created = await create_transactions_on(
+            client,
+            authenticated_user["headers"],
+            created_account["id"],
+            active_currency["code"],
+            ["2026-03-01", "2026-03-02", "2026-03-03"],
+        )
+        expected_ids = listing_order(created)
+
+        first_body = await get_page(client, authenticated_user["headers"], limit=2)
+
+        await create_transactions_on(
+            client,
+            authenticated_user["headers"],
+            created_account["id"],
+            active_currency["code"],
+            ["2026-03-20"],
+        )
+
+        second_body = await get_page(
+            client, authenticated_user["headers"], limit=2, cursor=first_body["next_cursor"]
+        )
+
+        assert [item["id"] for item in first_body["items"]] == expected_ids[:2]
+        assert [item["id"] for item in second_body["items"]] == expected_ids[2:]
+
+    async def test_get_transactions_deleted_last_row_of_page_no_gap(
+        self,
+        client: AsyncClient,
+        authenticated_user: AuthenticatedUser,
+        created_account: AccountData,
+        active_currency: CurrencyData,
+    ):
+        created = await create_transactions_on(
+            client,
+            authenticated_user["headers"],
+            created_account["id"],
+            active_currency["code"],
+            ["2026-03-01", "2026-03-02", "2026-03-03", "2026-03-04"],
+        )
+        expected_ids = listing_order(created)
+
+        first_body = await get_page(client, authenticated_user["headers"], limit=2)
+
+        last_of_first_page = first_body["items"][-1]["id"]
+
+        assert last_of_first_page == expected_ids[1]
+
+        await delete_transaction(client, last_of_first_page, authenticated_user["headers"])
+
+        second_body = await get_page(
+            client, authenticated_user["headers"], limit=2, cursor=first_body["next_cursor"]
+        )
+
+        assert [item["id"] for item in second_body["items"]] == expected_ids[2:]
+
+    async def test_get_transactions_count_multiple_of_limit_last_page_has_no_cursor(
+        self,
+        client: AsyncClient,
+        authenticated_user: AuthenticatedUser,
+        created_account: AccountData,
+        active_currency: CurrencyData,
+    ):
+        limit = 2
+        await create_transactions_on(
+            client,
+            authenticated_user["headers"],
+            created_account["id"],
+            active_currency["code"],
+            ["2026-03-01", "2026-03-02", "2026-03-03", "2026-03-04"],
+        )
+
+        pages = await get_all_pages(client, authenticated_user["headers"], limit=limit)
+
+        assert [len(page["items"]) for page in pages] == [limit, limit]
+        assert pages[0]["next_cursor"] is not None
+        assert pages[-1]["next_cursor"] is None
+
+    async def test_get_transactions_cursor_with_filters_success(
+        self,
+        client: AsyncClient,
+        authenticated_user: AuthenticatedUser,
+        created_account: AccountData,
+        active_currency: CurrencyData,
+    ):
+        created = await create_transactions_on(
+            client,
+            authenticated_user["headers"],
+            created_account["id"],
+            active_currency["code"],
+            ["2026-03-01", "2026-03-02", "2026-03-03"],
+        )
+
+        pages = await get_all_pages(
+            client,
+            authenticated_user["headers"],
+            limit=1,
+            account_id=created_account["id"],
+            currency_code=active_currency["code"].lower(),
+        )
+
+        returned_ids = [item["id"] for page in pages for item in page["items"]]
+
+        assert returned_ids == listing_order(created)
+
+    async def test_get_transactions_malformed_cursor_rejected(
+        self,
+        client: AsyncClient,
+        authenticated_user: AuthenticatedUser,
+    ):
+        malformed_cursor = "not-a-cursor!"
+        response = await client.get(
+            API_TRANSACTIONS,
+            params={"cursor": malformed_cursor},
+            headers=authenticated_user["headers"],
+        )
+
+        assert response.status_code == status.HTTP_422_UNPROCESSABLE_CONTENT
+        assert_validation_error(response, ["query", "cursor"], FieldErrorCode.INVALID_FORMAT)
+
+    async def test_get_transactions_empty_cursor_rejected(
+        self,
+        client: AsyncClient,
+        authenticated_user: AuthenticatedUser,
+    ):
+        response = await client.get(
+            f"{API_TRANSACTIONS}?cursor=",
+            headers=authenticated_user["headers"],
+        )
+
+        assert response.status_code == status.HTTP_422_UNPROCESSABLE_CONTENT
+        assert_validation_error(response, ["query", "cursor"], FieldErrorCode.INVALID_FORMAT)
+
+    async def test_get_transactions_cursor_of_other_filters_rejected(
+        self,
+        client: AsyncClient,
+        authenticated_user: AuthenticatedUser,
+        created_account: AccountData,
+        active_currency: CurrencyData,
+    ):
+        await create_transactions_on(
+            client,
+            authenticated_user["headers"],
+            created_account["id"],
+            active_currency["code"],
+            ["2026-03-01", "2026-03-02"],
+        )
+
+        first_body = await get_page(
+            client, authenticated_user["headers"], limit=1, account_id=created_account["id"]
+        )
+
+        response = await client.get(
+            API_TRANSACTIONS,
+            params={"limit": 1, "cursor": first_body["next_cursor"]},
+            headers=authenticated_user["headers"],
+        )
+
+        assert response.status_code == status.HTTP_422_UNPROCESSABLE_CONTENT
+        assert_validation_error(response, ["query", "cursor"], FieldErrorCode.CURSOR_MISMATCH)
+
+    async def test_get_transactions_cursor_of_other_user_shows_only_own_transactions(
+        self,
+        client: AsyncClient,
+        authenticated_user: AuthenticatedUser,
+        other_authenticated_user: AuthenticatedUser,
+        created_account: AccountData,
+        active_currency: CurrencyData,
+    ):
+        other_account = await create_account(
+            client,
+            account_payload(currency_code=active_currency["code"]),
+            other_authenticated_user["headers"],
+        )
+        own = await create_transactions_on(
+            client,
+            authenticated_user["headers"],
+            created_account["id"],
+            active_currency["code"],
+            ["2026-03-02", "2026-03-01"],
+        )
+        others = await create_transactions_on(
+            client,
+            other_authenticated_user["headers"],
+            other_account["id"],
+            active_currency["code"],
+            ["2026-03-01", "2026-02-01"],
+        )
+
+        own_first_page = await get_page(client, authenticated_user["headers"], limit=1)
+
+        body = await get_page(
+            client,
+            other_authenticated_user["headers"],
+            cursor=own_first_page["next_cursor"],
+        )
+
+        returned_ids = {item["id"] for item in body["items"]}
+
+        assert returned_ids == {transaction["id"] for transaction in others}
+        assert returned_ids.isdisjoint(transaction["id"] for transaction in own)
+        assert all(
+            item["user_id"] == other_authenticated_user["user"]["id"] for item in body["items"]
+        )
 
 
 class TestGetTransactionById:

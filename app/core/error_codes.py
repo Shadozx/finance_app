@@ -38,3 +38,4 @@ class FieldErrorCode(StrEnum):
     INCOMPLETE_RANGE = "incomplete_range"
     MUST_DIFFER = "must_differ"
     SAME_AS_CURRENT = "same_as_current"
+    CURSOR_MISMATCH = "cursor_mismatch"

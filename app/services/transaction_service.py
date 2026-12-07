@@ -12,10 +12,11 @@ from app.repositories import (
     TransactionSplitRepository,
 )
 from app.schemas import (
-    Page,
+    CursorPage,
     TransactionCreate,
     TransactionFilters,
     TransactionListItem,
+    TransactionPosition,
     TransactionResponse,
     TransactionSplitResponse,
     TransactionUpdate,
@@ -134,12 +135,20 @@ class TransactionService:
         user_id: int,
         filters: TransactionFilters,
         limit: int = 20,
-        offset: int = 0,
-    ) -> Page[TransactionListItem]:
-        rows = await self.transaction_repository.get_by_user(user_id, filters, limit + 1, offset)
+        after: TransactionPosition | None = None,
+    ) -> CursorPage[TransactionListItem]:
+        rows = await self.transaction_repository.get_by_user(user_id, filters, limit + 1, after)
 
         has_more = len(rows) > limit
         transactions = rows[:limit]
+
+        next_cursor = None
+
+        if has_more:
+            # From the last row of the page, not from rows[-1]: that one is the extra row, and a
+            # cursor built from it would make the next page skip it
+            last = transactions[-1]
+            next_cursor = filters.cursor_after((last.date, last.id))
 
         group_ids = [
             transaction.transfer_group_id
@@ -165,7 +174,7 @@ class TransactionService:
                 )
             )
 
-        return Page(
+        return CursorPage(
             items=[
                 self._to_list_item(
                     transaction,
@@ -175,8 +184,7 @@ class TransactionService:
                 for transaction in transactions
             ],
             limit=limit,
-            offset=offset,
-            has_more=has_more,
+            next_cursor=next_cursor,
         )
 
     async def update_transaction(

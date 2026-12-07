@@ -2,7 +2,18 @@ from collections.abc import Sequence
 from decimal import Decimal
 from uuid import UUID
 
-from sqlalchemy import ColumnElement, Select, Subquery, and_, case, delete, func, or_, select
+from sqlalchemy import (
+    ColumnElement,
+    Select,
+    Subquery,
+    and_,
+    case,
+    delete,
+    func,
+    or_,
+    select,
+    tuple_,
+)
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
@@ -15,7 +26,12 @@ from app.models import (
     TransactionType,
 )
 from app.repositories.types import CategorySummaryRow, SummaryRow, TransactionFilterProtocol
-from app.schemas import CategoryStatisticsFilters, StatisticsFilters, TransactionFilters
+from app.schemas import (
+    CategoryStatisticsFilters,
+    StatisticsFilters,
+    TransactionFilters,
+    TransactionPosition,
+)
 
 
 class TransactionRepository:
@@ -32,11 +48,16 @@ class TransactionRepository:
         user_id: int,
         filters: TransactionFilters,
         limit: int = 20,
-        offset: int = 0,
+        after: TransactionPosition | None = None,
     ) -> list[Transaction]:
         query = select(Transaction).where(Transaction.user_id == user_id)
 
         query = self._apply_filters(query, filters)
+
+        if after is not None:
+            # A row comparison, which Postgres serves from the (user_id, date, id) index.
+            # The `<` goes with the descending order below: change one, change the other.
+            query = query.where(tuple_(Transaction.date, Transaction.id) < after)
 
         if filters.category_id is not None:
             query = query.where(self._belongs_to_category(filters.category_id))
@@ -48,7 +69,7 @@ class TransactionRepository:
             query = query.where(Transaction.account_id == filters.account_id)
 
         query = query.order_by(Transaction.date.desc(), Transaction.id.desc())
-        query = query.offset(offset).limit(limit)
+        query = query.limit(limit)
 
         return list((await self.session.execute(query)).scalars().all())
 

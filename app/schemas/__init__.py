@@ -17,7 +17,7 @@ from .budget import (
 )
 from .category import CategoryCreate, CategoryResponse, CategoryStatus, CategoryUpdate
 from .currency import CurrencyResponse
-from .pagination import Page
+from .pagination import CursorPage, Page
 from .statistics import (
     CategoryAmount,
     CategoryStatisticsFilters,
@@ -32,6 +32,7 @@ from .transaction import (
     TransactionCreate,
     TransactionFilters,
     TransactionListItem,
+    TransactionPosition,
     TransactionResponse,
     TransactionSplitCreate,
     TransactionSplitResponse,
@@ -77,6 +78,7 @@ __all__ = [
     "CurrencyCategories",
     "CurrencyResponse",
     "CurrencySummary",
+    "CursorPage",
     "InitialBalanceKind",
     "Page",
     "PasswordUpdate",
@@ -88,6 +90,7 @@ __all__ = [
     "TransactionCreate",
     "TransactionFilters",
     "TransactionListItem",
+    "TransactionPosition",
     "TransactionResponse",
     "TransactionSplitCreate",
     "TransactionSplitResponse",

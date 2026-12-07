@@ -5,7 +5,7 @@ from fastapi import APIRouter, Depends, Query, status
 from app.api.dependencies import get_current_user, get_transaction_service
 from app.models import User
 from app.schemas import (
-    Page,
+    CursorPage,
     TransactionCreate,
     TransactionFilters,
     TransactionListItem,
@@ -30,14 +30,14 @@ async def create_transaction(
     return await transaction_service.create_transaction(data, current_user.id)
 
 
-@router.get("", response_model=Page[TransactionListItem])
+@router.get("", response_model=CursorPage[TransactionListItem])
 async def get_transactions(
     filters: Annotated[TransactionFilters, Query()],
     current_user: User = Depends(get_current_user),
     transaction_service: TransactionService = Depends(get_transaction_service),
 ):
     return await transaction_service.get_user_transactions(
-        current_user.id, filters, filters.limit, filters.offset
+        current_user.id, filters, filters.limit, filters.cursor_position
     )
 
 

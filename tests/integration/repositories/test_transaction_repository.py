@@ -370,11 +370,18 @@ class TestPagination:
             for index in range(5)
         ]
 
+        first_page_size = 2
+        second_page_size = 3
+
         first_page = await transaction_repository.get_by_user(
-            user.id, TransactionFilters(), limit=2, offset=0
+            user.id, TransactionFilters(), limit=first_page_size
         )
+        last_of_first_page = first_page[-1]
         second_page = await transaction_repository.get_by_user(
-            user.id, TransactionFilters(), limit=3, offset=2
+            user.id,
+            TransactionFilters(),
+            limit=second_page_size,
+            after=(last_of_first_page.date, last_of_first_page.id),
         )
 
         returned_ids = [transaction.id for transaction in first_page + second_page]
@@ -392,15 +399,108 @@ class TestPagination:
 
         assert len(user_transactions) == limit
 
-    async def test_pagination_offset(
+    async def test_pagination_after_position(
         self, transaction_repository: TransactionRepository, user: User, transactions
     ):
-        offset = 2
+        all_transactions = await transaction_repository.get_by_user(user.id, TransactionFilters())
+        skipped = 2
+        boundary = all_transactions[skipped - 1]
+
         user_transactions = await transaction_repository.get_by_user(
-            user.id, TransactionFilters(), offset=offset
+            user.id, TransactionFilters(), after=(boundary.date, boundary.id)
         )
 
-        assert len(user_transactions) == 3
+        assert [t.id for t in user_transactions] == [t.id for t in all_transactions[skipped:]]
+
+    async def test_pagination_after_position_excludes_the_boundary_row(
+        self, transaction_repository: TransactionRepository, user: User, transactions
+    ):
+        all_transactions = await transaction_repository.get_by_user(user.id, TransactionFilters())
+        boundary = all_transactions[0]
+
+        user_transactions = await transaction_repository.get_by_user(
+            user.id, TransactionFilters(), after=(boundary.date, boundary.id)
+        )
+
+        assert boundary.id not in {t.id for t in user_transactions}
+
+    async def test_pagination_after_position_of_a_deleted_row(
+        self,
+        transaction_repository: TransactionRepository,
+        user: User,
+        uah_account: Account,
+        uah_currency: Currency,
+    ):
+        transaction_date = date(2026, 3, 15)
+        created = [
+            await transaction_repository.add(
+                make_transaction(
+                    type=TransactionType.EXPENSE,
+                    kind=TransactionKind.REGULAR,
+                    amount=Decimal("100.00"),
+                    description=f"Transaction {index}",
+                    currency_code=uah_currency.code,
+                    user_id=user.id,
+                    account_id=uah_account.id,
+                    date=transaction_date,
+                )
+            )
+            for index in range(3)
+        ]
+        newest, middle, oldest = sorted(created, key=lambda t: t.id, reverse=True)
+        position = (middle.date, middle.id)
+
+        await transaction_repository.delete(middle)
+        await transaction_repository.session.flush()
+
+        user_transactions = await transaction_repository.get_by_user(
+            user.id, TransactionFilters(), after=position
+        )
+
+        assert [t.id for t in user_transactions] == [oldest.id]
+
+    async def test_pagination_after_position_compares_date_before_id(
+        self,
+        transaction_repository: TransactionRepository,
+        user: User,
+        uah_account: Account,
+        uah_currency: Currency,
+    ):
+        # The older row gets the larger id: a comparison on id alone would put it before the
+        # boundary, a per-column comparison would drop it
+        newer_date = date(2026, 3, 20)
+        older_date = date(2026, 3, 10)
+        newer = await transaction_repository.add(
+            make_transaction(
+                type=TransactionType.EXPENSE,
+                kind=TransactionKind.REGULAR,
+                amount=Decimal("100.00"),
+                description="Newer date, smaller id",
+                currency_code=uah_currency.code,
+                user_id=user.id,
+                account_id=uah_account.id,
+                date=newer_date,
+            )
+        )
+        older = await transaction_repository.add(
+            make_transaction(
+                type=TransactionType.EXPENSE,
+                kind=TransactionKind.REGULAR,
+                amount=Decimal("100.00"),
+                description="Older date, larger id",
+                currency_code=uah_currency.code,
+                user_id=user.id,
+                account_id=uah_account.id,
+                date=older_date,
+            )
+        )
+
+        user_transactions = await transaction_repository.get_by_user(
+            user.id, TransactionFilters(), after=(newer.date, newer.id)
+        )
+
+        assert older.id > newer.id
+        assert [t.id for t in user_transactions] == [older.id]
 
 
 class TestFilters:
