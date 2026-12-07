@@ -58,6 +58,11 @@ INVALID_CHARACTERS_PASSWORD = "Registration\u0007Password123"
 # Differs from the pinned parameters, so a hash made with it needs rehashing
 OUTDATED_PASSWORD_PARAMETERS = profiles.CHEAPEST
 
+# The header values are a contract, so they are spelled out here, not imported from the app.
+# Compared as lists: a duplicated header shows up as a second item
+EXPECTED_CACHE_CONTROL = ["no-store"]
+EXPECTED_CONTENT_TYPE_OPTIONS = ["nosniff"]
+
 
 async def store_outdated_password_hash(
     session_factory: async_sessionmaker[AsyncSession], user: UserData
@@ -216,6 +221,11 @@ async def run_second_behind_first(
     )
 
     return first_result, second_result
+
+
+def assert_security_headers(response: Response) -> None:
+    assert response.headers.get_list("cache-control") == EXPECTED_CACHE_CONTROL
+    assert response.headers.get_list("x-content-type-options") == EXPECTED_CONTENT_TYPE_OPTIONS
 
 
 def assert_field_error(

@@ -3,7 +3,7 @@ import uuid
 
 import structlog
 from starlette import status
-from starlette.datastructures import Headers
+from starlette.datastructures import Headers, MutableHeaders
 from starlette.exceptions import HTTPException
 from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.requests import Request
@@ -16,6 +16,17 @@ logger = structlog.get_logger()
 
 # The largest legitimate body, 50 splits with full descriptions, is about 630 KB
 MAX_REQUEST_BODY_BYTES = 1024 * 1024
+
+# Strict-Transport-Security is deliberately absent: the TLS proxy sets it, because only the
+# proxy knows the connection really came through TLS
+SECURITY_HEADERS = {
+    # Responses carry financial data and tokens, so they must stay neither in the browser
+    # cache nor in an intermediate one. Every current client understands no-store, so the
+    # legacy Pragma and no-cache, must-revalidate variants are not needed
+    "Cache-Control": "no-store",
+    # Stops a browser from guessing a content type other than the declared one
+    "X-Content-Type-Options": "nosniff",
+}
 
 
 class RequestIDMiddleware(BaseHTTPMiddleware):
@@ -84,6 +95,33 @@ class RequestBodyLimitMiddleware:
             return message
 
         await self.app(scope, limited_receive, send)
+
+
+class SecurityHeadersMiddleware:
+    """Adds the security headers to every HTTP response.
+
+    Pure ASGI rather than BaseHTTPMiddleware: only the response headers change, so wrapping
+    send is enough, while BaseHTTPMiddleware would add a task group and buffer the response.
+    A header the endpoint set itself is kept: setdefault, not assignment or append.
+    """
+
+    def __init__(self, app: ASGIApp) -> None:
+        self.app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+
+        async def send_with_security_headers(message: Message) -> None:
+            # Only the start message carries the headers; the body messages pass through
+            if message["type"] == "http.response.start":
+                headers = MutableHeaders(scope=message)
+                for name, value in SECURITY_HEADERS.items():
+                    headers.setdefault(name, value)
+            await send(message)
+
+        await self.app(scope, receive, send_with_security_headers)
 
 
 class UnhandledExceptionMiddleware(BaseHTTPMiddleware):

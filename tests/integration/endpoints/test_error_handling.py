@@ -16,6 +16,7 @@ from app.main import app
 from app.repositories import CategoryRepository
 from tests.integration.endpoints.helpers import (
     assert_field_error,
+    assert_security_headers,
     category_payload,
     create_category,
     register_payload,
@@ -45,6 +46,7 @@ def assert_error_response(
     assert body["status"] == response.status_code
     assert body["code"] == expected_code
     assert isinstance(body["detail"], str)
+    assert_security_headers(response)
 
 
 class TestErrorHandling:

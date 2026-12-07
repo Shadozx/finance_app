@@ -39,6 +39,7 @@ from app.core.middleware import (
     MAX_REQUEST_BODY_BYTES,
     RequestBodyLimitMiddleware,
     RequestIDMiddleware,
+    SecurityHeadersMiddleware,
     UnhandledExceptionMiddleware,
 )
 from app.core.openapi import API_DESCRIPTION, configure_openapi, problem_response
@@ -93,6 +94,14 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+# Outermost: the layers added before it generate responses of their own (413, 500, the CORS
+# preflight, and a 429 from SlowAPIMiddleware once default limits exist; the 429 of a decorated
+# route comes from the exception handlers), and inside any of them those responses would leave
+# without the headers.
+# The preflight gets them too, so there is one rule with no exceptions; no-store does not
+# affect it, since a browser caches a preflight by Access-Control-Max-Age only
+app.add_middleware(SecurityHeadersMiddleware)
 
 app.include_router(auth.router, prefix="/api/v1")
 app.include_router(users.router, prefix="/api/v1")
