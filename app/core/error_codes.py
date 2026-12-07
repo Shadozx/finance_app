@@ -2,6 +2,7 @@ from enum import StrEnum
 
 
 class ErrorCode(StrEnum):
+    BAD_REQUEST = "bad_request"
     NOT_FOUND = "not_found"
     ALREADY_EXISTS = "already_exists"
     ARCHIVED = "archived"
@@ -38,3 +39,4 @@ class FieldErrorCode(StrEnum):
     INCOMPLETE_RANGE = "incomplete_range"
     MUST_DIFFER = "must_differ"
     SAME_AS_CURRENT = "same_as_current"
+    CURSOR_MISMATCH = "cursor_mismatch"

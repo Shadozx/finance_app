@@ -37,6 +37,7 @@ from tests.auth_defaults import (
 )
 from tests.integration.endpoints.helpers import (
     CONCURRENCY_TIMEOUT_SECONDS,
+    EXPECTED_CACHE_CONTROL,
     INVALID_CHARACTERS_PASSWORD,
     OVER_MAX_PASSWORD,
     FirstCallGate,
@@ -442,7 +443,7 @@ class TestLogin:
         assert "access_token" in body
         assert "refresh_token" in body
         assert body["token_type"] == "bearer"
-        assert response.headers["Cache-Control"] == "no-store"
+        assert response.headers.get_list("cache-control") == EXPECTED_CACHE_CONTROL
 
         payload = verify_token(body["access_token"])
 
@@ -646,7 +647,7 @@ class TestRefresh:
         )
 
         assert response.status_code == status.HTTP_200_OK
-        assert response.headers["Cache-Control"] == "no-store"
+        assert response.headers.get_list("cache-control") == EXPECTED_CACHE_CONTROL
         tokens = response.json()
         assert tokens["token_type"] == "bearer"
         assert tokens["refresh_token"] != login_tokens["refresh_token"]
@@ -759,7 +760,7 @@ class TestRefresh:
         retry_response = await client.post(API_AUTH_REFRESH_URL, json=payload)
 
         assert retry_response.status_code == status.HTTP_200_OK
-        assert retry_response.headers["Cache-Control"] == "no-store"
+        assert retry_response.headers.get_list("cache-control") == EXPECTED_CACHE_CONTROL
         retry_tokens = retry_response.json()
         assert retry_tokens["refresh_token"] == current_tokens["refresh_token"]
         assert retry_tokens["refresh_token"] != login_tokens["refresh_token"]

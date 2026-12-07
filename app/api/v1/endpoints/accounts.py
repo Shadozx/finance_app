@@ -11,6 +11,7 @@ from app.schemas import (
     AccountUpdate,
     Page,
 )
+from app.schemas.pagination import MAX_PAGE_OFFSET
 from app.services import AccountService
 
 router = APIRouter(prefix="/accounts", tags=["accounts"])
@@ -36,7 +37,7 @@ async def create_account(
 async def get_accounts(
     account_status: AccountStatus = AccountStatus.ACTIVE,
     limit: int = Query(200, ge=1, le=500),
-    offset: int = Query(0, ge=0),
+    offset: int = Query(0, ge=0, le=MAX_PAGE_OFFSET),
     current_user: User = Depends(get_current_user),
     account_service: AccountService = Depends(get_account_service),
 ):

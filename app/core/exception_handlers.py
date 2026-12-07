@@ -23,6 +23,7 @@ logger = structlog.get_logger()
 UNIQUE_VIOLATION = "23505"
 PASSWORD_HASH_RETRY_AFTER_SECONDS = 1
 HTTP_ERROR_CODES = {
+    400: ErrorCode.BAD_REQUEST,
     404: ErrorCode.NOT_FOUND,
     405: ErrorCode.METHOD_NOT_ALLOWED,
     413: ErrorCode.CONTENT_TOO_LARGE,

@@ -1,6 +1,10 @@
+import pytest
 from fastapi import status
 from httpx import AsyncClient
 
+from app.core.error_codes import FieldErrorCode
+from app.schemas.pagination import MAX_PAGE_OFFSET
+from tests.integration.endpoints.helpers import assert_validation_error
 from tests.integration.endpoints.types import CurrencyData
 
 API_GET_CURRENCIES = "/api/v1/currencies"
@@ -75,6 +79,39 @@ class TestGetCurrencies:
 
         assert body["items"] == []
         assert body["has_more"] is False
+
+    async def test_get_currencies_max_offset_returns_empty_page(
+        self,
+        client: AsyncClient,
+        active_currency: CurrencyData,
+    ):
+        response = await client.get(API_GET_CURRENCIES, params={"offset": MAX_PAGE_OFFSET})
+
+        assert response.status_code == status.HTTP_200_OK
+
+        body = response.json()
+
+        assert body["items"] == []
+        assert body["offset"] == MAX_PAGE_OFFSET
+        assert body["has_more"] is False
+
+    @pytest.mark.parametrize(
+        "offset, code",
+        [
+            pytest.param(-1, FieldErrorCode.GREATER_THAN_EQUAL, id="negative_offset"),
+            pytest.param(MAX_PAGE_OFFSET + 1, FieldErrorCode.LESS_THAN_EQUAL, id="offset_over_max"),
+        ],
+    )
+    async def test_get_currencies_invalid_offset_rejected(
+        self,
+        client: AsyncClient,
+        offset: int,
+        code: FieldErrorCode,
+    ):
+        response = await client.get(API_GET_CURRENCIES, params={"offset": offset})
+
+        assert response.status_code == status.HTTP_422_UNPROCESSABLE_CONTENT
+        assert_validation_error(response, ["query", "offset"], code)
 
 
 class TestGetCurrencyByCode:

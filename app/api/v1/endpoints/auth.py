@@ -1,4 +1,4 @@
-from fastapi import APIRouter, Depends, Request, Response, status
+from fastapi import APIRouter, Depends, Request, status
 
 from app.api.dependencies import get_user_service
 from app.core.rate_limiter import limiter
@@ -23,12 +23,9 @@ async def register(
 @limiter.limit(f"{LOGIN_REQUESTS_PER_MINUTE}/minute")
 async def login(
     request: Request,
-    response: Response,
     data: UserLogin,
     user_service: UserService = Depends(get_user_service),
 ):
-    response.headers["Cache-Control"] = "no-store"
-
     return await user_service.authenticate(data, user_agent=request.headers.get("user-agent"))
 
 
@@ -36,12 +33,9 @@ async def login(
 @limiter.limit(f"{REFRESH_REQUESTS_PER_MINUTE}/minute")
 async def refresh(
     request: Request,
-    response: Response,
     data: RefreshTokenRequest,
     user_service: UserService = Depends(get_user_service),
 ):
-    response.headers["Cache-Control"] = "no-store"
-
     return await user_service.refresh_session(data.refresh_token)
 
 

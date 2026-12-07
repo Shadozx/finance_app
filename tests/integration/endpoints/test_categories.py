@@ -4,6 +4,7 @@ from httpx import AsyncClient
 
 from app.core.error_codes import ErrorCode, FieldErrorCode
 from app.models import CategoryType
+from app.schemas.pagination import MAX_PAGE_OFFSET
 from app.schemas.validators import MAX_NAME_LENGTH
 from app.services.default_categories import DEFAULT_CATEGORIES
 from tests.integration.endpoints.helpers import (
@@ -477,6 +478,49 @@ class TestGetCategories:
 
         assert body["items"] == []
         assert body["has_more"] is False
+
+    async def test_get_categories_max_offset_returns_empty_page(
+        self,
+        client: AsyncClient,
+        authenticated_user: AuthenticatedUser,
+        created_category: CategoryData,
+    ):
+        response = await client.get(
+            API_CATEGORIES,
+            headers=authenticated_user["headers"],
+            params={"offset": MAX_PAGE_OFFSET},
+        )
+
+        assert response.status_code == status.HTTP_200_OK
+
+        body = response.json()
+
+        assert body["items"] == []
+        assert body["offset"] == MAX_PAGE_OFFSET
+        assert body["has_more"] is False
+
+    @pytest.mark.parametrize(
+        "offset, code",
+        [
+            pytest.param(-1, FieldErrorCode.GREATER_THAN_EQUAL, id="negative_offset"),
+            pytest.param(MAX_PAGE_OFFSET + 1, FieldErrorCode.LESS_THAN_EQUAL, id="offset_over_max"),
+        ],
+    )
+    async def test_get_categories_invalid_offset_rejected(
+        self,
+        client: AsyncClient,
+        authenticated_user: AuthenticatedUser,
+        offset: int,
+        code: FieldErrorCode,
+    ):
+        response = await client.get(
+            API_CATEGORIES,
+            headers=authenticated_user["headers"],
+            params={"offset": offset},
+        )
+
+        assert response.status_code == status.HTTP_422_UNPROCESSABLE_CONTENT
+        assert_validation_error(response, ["query", "offset"], code)
 
     async def test_get_categories_invalid_category_status(
         self,

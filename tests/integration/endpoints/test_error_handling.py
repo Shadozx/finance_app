@@ -16,6 +16,7 @@ from app.main import app
 from app.repositories import CategoryRepository
 from tests.integration.endpoints.helpers import (
     assert_field_error,
+    assert_security_headers,
     category_payload,
     create_category,
     register_payload,
@@ -28,6 +29,11 @@ API_LOGIN = "/api/v1/auth/login"
 API_HEALTH = "/api/v1/health"
 API_HEALTH_READY = "/api/v1/health/ready"
 API_NONEXISTENT = "/api/v1/nonexistent"
+
+# 0xFF never occurs in UTF-8. json.loads decodes the bytes before it parses them, so this
+# raises UnicodeDecodeError, which FastAPI turns into a 400. Truncated JSON raises
+# JSONDecodeError instead and becomes a 422
+INVALID_UTF8_JSON_BODY = b'{"email": "\xff"}'
 
 
 def assert_error_response(
@@ -45,6 +51,7 @@ def assert_error_response(
     assert body["status"] == response.status_code
     assert body["code"] == expected_code
     assert isinstance(body["detail"], str)
+    assert_security_headers(response)
 
 
 class TestErrorHandling:
@@ -103,6 +110,17 @@ class TestErrorHandling:
         assert body["detail"] == "Request validation failed"
         assert body["errors"][0]["loc"] == ["body", "password"]
         assert all(set(error) == {"loc", "code", "detail"} for error in body["errors"])
+
+    async def test_undecodable_body_response_format(self, client: AsyncClient):
+        with capture_logs() as logs:
+            response = await client.post(
+                API_LOGIN,
+                content=INVALID_UTF8_JSON_BODY,
+                headers={"Content-Type": "application/json"},
+            )
+
+        assert_error_response(response, status.HTTP_400_BAD_REQUEST, ErrorCode.BAD_REQUEST)
+        assert all(log["event"] != "unmapped_http_exception" for log in logs)
 
     async def test_login_rate_limit_response_format(
         self,

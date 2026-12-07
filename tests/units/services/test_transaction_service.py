@@ -741,17 +741,17 @@ class TestGetUserTransactions:
         transaction_split_repo_mock.get_transaction_ids_with_splits.return_value = set()
 
         limit = 20
-        offset = 0
+        after = None
         filters = TransactionFilters()
 
         result = await transaction_service.get_user_transactions(
-            user_id=user_id, limit=limit, offset=offset, filters=filters
+            user_id=user_id, limit=limit, after=after, filters=filters
         )
 
         assert result.items == [TransactionListItem.model_validate(t) for t in user_transactions]
 
         transaction_repo_mock.get_by_user.assert_called_once_with(
-            user_id, filters, limit + 1, offset
+            user_id, filters, limit + 1, after
         )
         transaction_split_repo_mock.get_transaction_ids_with_splits.assert_called_once()
 
@@ -767,20 +767,21 @@ class TestGetUserTransactions:
         transaction_repo_mock.get_by_user.return_value = user_transactions
 
         limit = 20
-        offset = 0
+        after = None
         filters = TransactionFilters()
 
         result = await transaction_service.get_user_transactions(
-            user_id=user_id, limit=limit, offset=offset, filters=filters
+            user_id=user_id, limit=limit, after=after, filters=filters
         )
 
         assert result.items == [TransactionListItem.model_validate(t) for t in user_transactions]
+        assert result.next_cursor is None
 
         transaction_repo_mock.get_by_user.assert_called_once_with(
-            user_id, filters, limit + 1, offset
+            user_id, filters, limit + 1, after
         )
 
-    async def test_get_user_transactions_reports_more_when_extra_row_returned(
+    async def test_get_user_transactions_builds_cursor_from_last_row_of_page(
         self,
         transaction_service: TransactionService,
         transaction_repo_mock: TransactionRepository,
@@ -789,7 +790,9 @@ class TestGetUserTransactions:
     ):
         user_id = 1
         limit = 2
-        offset = 4
+        after = (date(2026, 3, 5), 9)
+        last_on_page_date = date(2026, 3, 2)
+        extra_row_date = date(2026, 3, 1)
         group_id = uuid.uuid4()
 
         rows = [
@@ -801,7 +804,7 @@ class TestGetUserTransactions:
                 currency_code="UAH",
                 description=f"Transaction {index}",
                 user_id=user_id,
-                date=date(2026, 3, 1),
+                date=last_on_page_date,
                 account_id=existing_account.id,
             )
             for index in range(1, limit + 1)
@@ -815,29 +818,36 @@ class TestGetUserTransactions:
                 currency_code="UAH",
                 description="Extra transfer",
                 user_id=user_id,
-                date=date(2026, 3, 1),
+                date=extra_row_date,
                 account_id=existing_account.id,
                 transfer_group_id=group_id,
             )
         )
+        filters = TransactionFilters(type=TransactionType.EXPENSE, currency_code="UAH")
 
         transaction_repo_mock.get_by_user.return_value = rows
         transaction_split_repo_mock.get_transaction_ids_with_splits.return_value = set()
 
-        result = await transaction_service.get_user_transactions(
-            user_id, TransactionFilters(), limit, offset
-        )
+        result = await transaction_service.get_user_transactions(user_id, filters, limit, after)
 
-        assert result.has_more is True
         assert len(result.items) == limit
+        assert result.next_cursor is not None
+
+        # The same filters accept the cursor, so its fingerprint matches them
+        next_filters = TransactionFilters(
+            type=TransactionType.EXPENSE, currency_code="UAH", cursor=result.next_cursor
+        )
+        last_row_of_page = rows[limit - 1]
+
+        assert next_filters.cursor_position == (last_row_of_page.date, last_row_of_page.id)
 
         transaction_repo_mock.get_by_user.assert_called_once_with(
-            user_id, TransactionFilters(), limit + 1, offset
+            user_id, filters, limit + 1, after
         )
         transaction_repo_mock.get_counterpart_account_ids.assert_not_called()
         transaction_split_repo_mock.get_transaction_ids_with_splits.assert_called_once_with([1, 2])
 
-    async def test_get_user_transactions_reports_no_more_on_last_page(
+    async def test_get_user_transactions_has_no_next_cursor_on_last_page(
         self,
         transaction_service: TransactionService,
         transaction_repo_mock: TransactionRepository,
@@ -865,13 +875,13 @@ class TestGetUserTransactions:
         transaction_split_repo_mock.get_transaction_ids_with_splits.return_value = set()
 
         result = await transaction_service.get_user_transactions(
-            user_id, TransactionFilters(), limit, 0
+            user_id, TransactionFilters(), limit, None
         )
 
-        assert result.has_more is False
+        assert result.next_cursor is None
         assert result.items == [TransactionListItem.model_validate(row) for row in rows]
 
-    async def test_get_user_transactions_reports_no_more_when_rows_match_limit(
+    async def test_get_user_transactions_has_no_next_cursor_when_rows_match_limit(
         self,
         transaction_service: TransactionService,
         transaction_repo_mock: TransactionRepository,
@@ -899,10 +909,10 @@ class TestGetUserTransactions:
         transaction_split_repo_mock.get_transaction_ids_with_splits.return_value = set()
 
         result = await transaction_service.get_user_transactions(
-            user_id, TransactionFilters(), limit, 0
+            user_id, TransactionFilters(), limit, None
         )
 
-        assert result.has_more is False
+        assert result.next_cursor is None
         assert len(result.items) == limit
 
     async def test_get_user_transactions_maps_counterpart_only_to_transfers(
@@ -943,7 +953,7 @@ class TestGetUserTransactions:
         transaction_repo_mock.get_counterpart_account_ids.return_value = {transfer_side.id: 777}
 
         result = await transaction_service.get_user_transactions(
-            user_id=user_id, filters=TransactionFilters(), limit=20, offset=0
+            user_id=user_id, filters=TransactionFilters(), limit=20, after=None
         )
 
         assert result.items[0].counterpart_account_id is None
@@ -974,7 +984,7 @@ class TestGetUserTransactions:
         ]
 
         await transaction_service.get_user_transactions(
-            user_id=1, filters=TransactionFilters(), limit=20, offset=0
+            user_id=1, filters=TransactionFilters(), limit=20, after=None
         )
 
         transaction_repo_mock.get_counterpart_account_ids.assert_not_called()
@@ -1017,18 +1027,18 @@ class TestGetUserTransactions:
         transaction_split_repo_mock.get_transaction_ids_with_splits.return_value = {2}
 
         limit = 20
-        offset = 0
+        after = None
         filters = TransactionFilters()
 
         result = await transaction_service.get_user_transactions(
-            user_id=user_id, limit=limit, offset=offset, filters=filters
+            user_id=user_id, limit=limit, after=after, filters=filters
         )
 
         assert result.items[0].has_splits is False
         assert result.items[1].has_splits is True
 
         transaction_repo_mock.get_by_user.assert_called_once_with(
-            user_id, filters, limit + 1, offset
+            user_id, filters, limit + 1, after
         )
         transaction_split_repo_mock.get_transaction_ids_with_splits.assert_called_once_with([1, 2])
 

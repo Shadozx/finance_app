@@ -3,6 +3,7 @@ from fastapi import APIRouter, Depends, Query, status
 from app.api.dependencies import get_category_service, get_current_user
 from app.models import TransactionType, User
 from app.schemas import CategoryCreate, CategoryResponse, CategoryStatus, CategoryUpdate, Page
+from app.schemas.pagination import MAX_PAGE_OFFSET
 from app.services import CategoryService
 
 router = APIRouter(prefix="/categories", tags=["categories"])
@@ -25,7 +26,7 @@ async def get_user_categories(
     category_status: CategoryStatus = CategoryStatus.ACTIVE,
     usable_for: TransactionType | None = None,
     limit: int = Query(200, ge=1, le=500),
-    offset: int = Query(0, ge=0),
+    offset: int = Query(0, ge=0, le=MAX_PAGE_OFFSET),
     current_user: User = Depends(get_current_user),
     category_service: CategoryService = Depends(get_category_service),
 ):
