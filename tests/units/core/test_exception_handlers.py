@@ -311,6 +311,23 @@ async def test_http_exception_handler_unmapped_status_logs_warning(http_request:
     ]
 
 
+async def test_http_exception_handler_bad_request_has_own_code(http_request: Request):
+    detail = "There was an error parsing the body"
+
+    with capture_logs() as logs:
+        response = await http_exception_handler(
+            http_request, HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=detail)
+        )
+
+    assert response.status_code == status.HTTP_400_BAD_REQUEST
+    assert json.loads(response.body) == {
+        "status": status.HTTP_400_BAD_REQUEST,
+        "code": ErrorCode.BAD_REQUEST,
+        "detail": detail,
+    }
+    assert logs == []
+
+
 async def test_http_exception_handler_converts_non_string_detail(http_request: Request):
     detail = {"reason": "Database unavailable"}
     exception = FastAPIHTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=detail)
