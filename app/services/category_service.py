@@ -1,3 +1,5 @@
+from datetime import UTC, datetime
+
 import structlog
 
 from app.core import UnitOfWork
@@ -19,6 +21,7 @@ logger = structlog.get_logger()
 CATEGORY_OWN_PARENT_MESSAGE = "Category cannot be its own parent"
 CATEGORY_NESTING_TOO_DEEP_MESSAGE = "Categories can be nested one level deep only"
 CATEGORY_PARENT_TYPE_MISMATCH_MESSAGE = "Category type must match the type of its parent"
+CATEGORY_PARENT_ARCHIVED_MESSAGE = "Category cannot be restored while its parent is archived"
 CATEGORY_BUDGET_TYPE_MESSAGE = (
     "Category type cannot change to one unfit for expenses while a budget uses the category "
     "or its subcategories"
@@ -211,52 +214,73 @@ class CategoryService:
                 loc=("parent_id",),
             )
 
-    async def archive_category(self, category_id: int, user_id: int) -> None:
-        existing_category = await self.category_repository.get_by_id(category_id)
+    async def _lock_family(self, category_id: int, user_id: int) -> Category:
+        """Lock the category with its children and return the category.
+
+        The locks are held until the commit and are taken in id order, the same order
+        update_category uses, so the two cannot deadlock over a parent and its child.
+        """
+        family = await self.category_repository.get_family_for_update(category_id, user_id)
+        existing_category = next(
+            (category for category in family if category.id == category_id), None
+        )
 
         if existing_category is None:
+            # The lock skips other users' rows, so a foreign category looks missing; the log is
+            # the only place that still tells the two apart
+            if await self.category_repository.get_by_id(category_id) is not None:
+                logger.warning(
+                    "category_permission_denied", user_id=user_id, category_id=category_id
+                )
+
             raise NotFoundException("Category not found")
 
-        if user_id != existing_category.user_id:
-            logger.warning(
-                "category_permission_denied", user_id=user_id, category_id=existing_category.id
-            )
+        return existing_category
 
-            raise NotFoundException("Category not found")
+    async def archive_category(self, category_id: int, user_id: int) -> None:
+        existing_category = await self._lock_family(category_id, user_id)
 
         if existing_category.archived_at:
             raise NotAllowedActionException("Category is archived", code=ErrorCode.ALREADY_IN_STATE)
 
-        await self.category_repository.archive(existing_category)
+        archived_at = datetime.now(UTC)
+
+        await self.category_repository.archive(existing_category, archived_at)
+        # A separate statement after the lock: a child added while the lock was awaited has
+        # committed by now and is archived too
+        await self.category_repository.archive_active_children(category_id, archived_at)
 
         await self.unit_of_work.commit()
 
         logger.info("category_archive_success", user_id=user_id, category_id=existing_category.id)
 
     async def restore_category(self, category_id: int, user_id: int) -> CategoryResponse:
-        existing_category = await self.category_repository.get_by_id(category_id)
-
-        if not existing_category:
-            raise NotFoundException("Category not found")
-
-        if existing_category.user_id != user_id:
-            logger.warning(
-                "category_permission_denied", user_id=user_id, category_id=existing_category.id
-            )
-
-            raise NotFoundException("Category not found")
+        existing_category = await self._lock_family(category_id, user_id)
 
         if not existing_category.archived_at:
             raise NotAllowedActionException(
                 "Category is not archived", code=ErrorCode.ALREADY_IN_STATE
             )
 
-        duplicate = await self.category_repository.get_by_user_and_name(
-            user_id, existing_category.name
-        )
+        if existing_category.parent_id is not None:
+            # Read without a lock: archiving the parent waits for this child's row and then
+            # archives the restored child together with the parent
+            parent = await self.category_repository.get_by_id(existing_category.parent_id)
 
-        if duplicate and duplicate.id != category_id and duplicate.archived_at is None:
-            raise ValueExistsException("Active category with this name already exists")
+            assert parent is not None
+
+            if parent.archived_at:
+                raise NotAllowedActionException(
+                    CATEGORY_PARENT_ARCHIVED_MESSAGE, code=ErrorCode.ARCHIVED
+                )
+
+        else:
+            # Archiving a parent gives it and its active children one shared time, so equality
+            # picks exactly the children archived with it; ones archived earlier stay archived.
+            # Runs before restore, which clears the parent's time.
+            await self.category_repository.restore_children_archived_at(
+                category_id, existing_category.archived_at
+            )
 
         await self.category_repository.restore(existing_category)
 

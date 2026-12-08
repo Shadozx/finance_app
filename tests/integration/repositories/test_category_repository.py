@@ -16,6 +16,9 @@ UNKNOWN_CATEGORY_ID = 2_147_483_647
 UNKNOWN_USER_ID = 2_147_483_647
 OTHER_USER_EMAIL = "other@test.com"
 OTHER_USERNAME = "other"
+ARCHIVED_AT = datetime(2026, 3, 15, tzinfo=UTC)
+OTHER_PARENT_NAME = "Other parent"
+OTHER_CHILD_NAME = "Other child"
 
 
 @pytest.fixture
@@ -55,6 +58,26 @@ async def archived_child_category(category_repository: CategoryRepository, categ
 
 
 @pytest.fixture
+async def other_family(
+    category_repository: CategoryRepository, user: User
+) -> tuple[Category, Category]:
+    """A second parent with a child, owned by the same user as `category`."""
+    other_parent = await category_repository.add(
+        Category(type=CategoryType.ANY, name=OTHER_PARENT_NAME, user_id=user.id)
+    )
+    other_child = await category_repository.add(
+        Category(
+            type=CategoryType.ANY,
+            name=OTHER_CHILD_NAME,
+            user_id=user.id,
+            parent_id=other_parent.id,
+        )
+    )
+
+    return other_parent, other_child
+
+
+@pytest.fixture
 async def other_user(test_session: AsyncSession):
     return await UserRepository(test_session).add(
         User(email=OTHER_USER_EMAIL, username=OTHER_USERNAME, hashed_password="hashed")
@@ -73,6 +96,12 @@ def make_budget(category: Category, currency: Currency) -> Budget:
     )
 
 
+async def get_stored_archived_at(session: AsyncSession, category_id: int) -> datetime | None:
+    return (
+        await session.execute(select(Category.archived_at).where(Category.id == category_id))
+    ).scalar_one()
+
+
 @pytest.fixture
 async def categories_for_ordering(
     category_repository: CategoryRepository,
@@ -88,7 +117,7 @@ async def categories_for_ordering(
         category = await category_repository.add(
             Category(type=CategoryType.ANY, name=name, user_id=user.id)
         )
-        await category_repository.archive(category)
+        await category_repository.archive(category, ARCHIVED_AT)
 
 
 @pytest.fixture
@@ -279,6 +308,67 @@ class TestGetByIdsForUpdate:
         assert await category_repository.get_by_ids_for_update(set(), UNKNOWN_USER_ID) == []
 
 
+class TestGetFamilyForUpdate:
+    async def test_get_family_for_update_returns_category_and_children_in_id_order(
+        self,
+        category_repository: CategoryRepository,
+        category: Category,
+        child_category: Category,
+        archived_child_category: Category,
+        other_family: tuple[Category, Category],
+    ):
+        # other_family belongs to the same user: the lock must not widen to all their categories
+        family = await category_repository.get_family_for_update(category.id, category.user_id)
+
+        assert [member.id for member in family] == sorted(
+            [category.id, child_category.id, archived_child_category.id]
+        )
+
+    async def test_get_family_for_update_of_a_child_returns_only_the_child(
+        self,
+        category_repository: CategoryRepository,
+        category: Category,
+        child_category: Category,
+    ):
+        family = await category_repository.get_family_for_update(
+            child_category.id, category.user_id
+        )
+
+        assert [member.id for member in family] == [child_category.id]
+
+    async def test_get_family_for_update_loaded_category_returns_fresh_values(
+        self,
+        test_session: AsyncSession,
+        category_repository: CategoryRepository,
+        category: Category,
+    ):
+        loaded_category = await category_repository.get_by_id(category.id)
+        await test_session.execute(
+            update(Category)
+            .where(Category.id == category.id)
+            .values(name=RENAMED_NAME)
+            .execution_options(synchronize_session=False)
+        )
+
+        (locked_category,) = await category_repository.get_family_for_update(
+            category.id, category.user_id
+        )
+
+        assert locked_category is loaded_category
+        assert locked_category.name == RENAMED_NAME
+
+    async def test_get_family_for_update_other_users_category_returns_empty_list(
+        self,
+        category_repository: CategoryRepository,
+        category: Category,
+        child_category: Category,
+        other_user: User,
+    ):
+        family = await category_repository.get_family_for_update(category.id, other_user.id)
+
+        assert family == []
+
+
 class TestHasChildren:
     async def test_has_children_with_child_returns_true(
         self,
@@ -389,18 +479,9 @@ class TestSetChildrenType:
         category_repository: CategoryRepository,
         category: Category,
         child_category: Category,
+        other_family: tuple[Category, Category],
     ):
-        other_parent = await category_repository.add(
-            Category(type=CategoryType.ANY, name="Other parent", user_id=category.user_id)
-        )
-        other_child = await category_repository.add(
-            Category(
-                type=CategoryType.ANY,
-                name="Other child",
-                user_id=category.user_id,
-                parent_id=other_parent.id,
-            )
-        )
+        other_parent, other_child = other_family
 
         await category_repository.set_children_type(category.id, CategoryType.INCOME)
 
@@ -500,8 +581,8 @@ class TestGetByUser:
             Category(type=CategoryType.INCOME, name="Bonus", user_id=user.id)
         )
 
-        await category_repository.archive(archived_expense)
-        await category_repository.archive(archived_income)
+        await category_repository.archive(archived_expense, ARCHIVED_AT)
+        await category_repository.archive(archived_income, ARCHIVED_AT)
 
         user_categories = await category_repository.get_by_user(
             user.id, status=CategoryStatus.ARCHIVED, usable_for=TransactionType.EXPENSE
@@ -756,13 +837,94 @@ class TestArchive:
         category_repository: CategoryRepository,
         category: Category,
     ):
-        await category_repository.archive(category)
+        await category_repository.archive(category, ARCHIVED_AT)
 
         archived_category = await category_repository.get_by_id(category.id)
 
         assert archived_category.id == category.id
         assert archived_category.name == category.name
-        assert archived_category.archived_at is not None
+        assert archived_category.archived_at == ARCHIVED_AT
+
+
+class TestArchiveActiveChildren:
+    async def test_archive_active_children_updates_locked_and_stored_child(
+        self,
+        test_session: AsyncSession,
+        category_repository: CategoryRepository,
+        category: Category,
+        child_category: Category,
+    ):
+        # Loaded the way the service loads it, so the session holds the old value
+        await category_repository.get_family_for_update(category.id, category.user_id)
+
+        await category_repository.archive_active_children(category.id, ARCHIVED_AT)
+
+        assert child_category.archived_at == ARCHIVED_AT
+        assert await get_stored_archived_at(test_session, child_category.id) == ARCHIVED_AT
+
+    async def test_archive_active_children_keeps_time_of_archived_child(
+        self,
+        test_session: AsyncSession,
+        category_repository: CategoryRepository,
+        category: Category,
+        archived_child_category: Category,
+    ):
+        earlier_archived_at = archived_child_category.archived_at
+
+        await category_repository.archive_active_children(category.id, ARCHIVED_AT)
+
+        assert (
+            await get_stored_archived_at(test_session, archived_child_category.id)
+            == earlier_archived_at
+        )
+
+    async def test_archive_active_children_excludes_parent_and_other_parents_children(
+        self,
+        test_session: AsyncSession,
+        category_repository: CategoryRepository,
+        category: Category,
+        child_category: Category,
+        other_family: tuple[Category, Category],
+    ):
+        other_parent, other_child = other_family
+
+        await category_repository.archive_active_children(category.id, ARCHIVED_AT)
+
+        for unchanged in (category, other_parent, other_child):
+            assert await get_stored_archived_at(test_session, unchanged.id) is None
+
+
+class TestRestoreChildrenArchivedAt:
+    async def test_restore_children_archived_at_restores_children_with_equal_time(
+        self,
+        test_session: AsyncSession,
+        category_repository: CategoryRepository,
+        category: Category,
+        child_category: Category,
+    ):
+        await category_repository.get_family_for_update(category.id, category.user_id)
+        await category_repository.archive_active_children(category.id, ARCHIVED_AT)
+
+        await category_repository.restore_children_archived_at(category.id, ARCHIVED_AT)
+
+        assert child_category.archived_at is None
+        assert await get_stored_archived_at(test_session, child_category.id) is None
+
+    async def test_restore_children_archived_at_keeps_child_with_other_time(
+        self,
+        test_session: AsyncSession,
+        category_repository: CategoryRepository,
+        category: Category,
+        archived_child_category: Category,
+    ):
+        earlier_archived_at = archived_child_category.archived_at
+
+        await category_repository.restore_children_archived_at(category.id, ARCHIVED_AT)
+
+        assert (
+            await get_stored_archived_at(test_session, archived_child_category.id)
+            == earlier_archived_at
+        )
 
 
 class TestRestore:

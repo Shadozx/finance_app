@@ -328,6 +328,19 @@ async def archive_category(
     assert response.status_code == status.HTTP_204_NO_CONTENT
 
 
+async def restore_category(
+    client: AsyncClient,
+    category_id: int,
+    headers: dict[str, str],
+) -> None:
+    response = await client.post(
+        f"/api/v1/categories/{category_id}/restore",
+        headers=headers,
+    )
+
+    assert response.status_code == status.HTTP_200_OK
+
+
 def transaction_template_payload(
     name: str = "Lunch template",
     amount: str = "150.00",

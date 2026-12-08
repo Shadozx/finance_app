@@ -1,4 +1,4 @@
-from datetime import UTC, datetime
+from datetime import datetime
 
 from sqlalchemy import exists, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -38,6 +38,28 @@ class CategoryRepository:
         result = await self.session.execute(
             select(Category)
             .where(Category.id.in_(category_ids), Category.user_id == user_id)
+            .order_by(Category.id)
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
+
+        return list(result.scalars().all())
+
+    async def get_family_for_update(self, category_id: int, user_id: int) -> list[Category]:
+        """Lock the user's category and all its children, archived ones too, in id order.
+
+        One ordered statement takes the locks in the same order as get_by_ids_for_update, so
+        archiving a parent cannot deadlock with a request that locks one of its children
+        together with the parent. Other users' rows are neither locked nor returned.
+        populate_existing makes a category already loaded in the session take the values the
+        lock has just waited for.
+        """
+        result = await self.session.execute(
+            select(Category)
+            .where(
+                or_(Category.id == category_id, Category.parent_id == category_id),
+                Category.user_id == user_id,
+            )
             .order_by(Category.id)
             .with_for_update()
             .execution_options(populate_existing=True)
@@ -120,10 +142,28 @@ class CategoryRepository:
 
         return category
 
-    async def archive(self, category: Category) -> None:
-        category.archived_at = datetime.now(UTC)
+    async def archive(self, category: Category, archived_at: datetime) -> None:
+        category.archived_at = archived_at
 
         await self.session.flush()
+
+    async def archive_active_children(self, parent_id: int, archived_at: datetime) -> None:
+        """Archive the active children with the given time; archived ones keep their own."""
+        await self.session.execute(
+            update(Category)
+            .where(Category.parent_id == parent_id, Category.archived_at.is_(None))
+            .values(archived_at=archived_at)
+            .execution_options(synchronize_session="fetch")
+        )
+
+    async def restore_children_archived_at(self, parent_id: int, archived_at: datetime) -> None:
+        """Restore the children archived at exactly the given time, i.e. with their parent."""
+        await self.session.execute(
+            update(Category)
+            .where(Category.parent_id == parent_id, Category.archived_at == archived_at)
+            .values(archived_at=None)
+            .execution_options(synchronize_session="fetch")
+        )
 
     async def restore(self, category: Category) -> None:
         category.archived_at = None

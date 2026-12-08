@@ -16,9 +16,11 @@ from tests.integration.endpoints.helpers import (
     FirstCallGate,
     archive_category,
     assert_field_error,
+    assert_no_field_errors,
     assert_validation_error,
     category_payload,
     create_category,
+    restore_category,
     run_second_behind_first,
 )
 from tests.integration.endpoints.types import AuthenticatedUser, CategoryData, CurrencyData
@@ -80,6 +82,34 @@ async def create_budget_on(
     )
 
     assert response.status_code == status.HTTP_201_CREATED
+
+
+async def get_all_categories_by_id(
+    client: AsyncClient, headers: dict[str, str]
+) -> dict[int, CategoryData]:
+    response = await client.get(
+        API_CATEGORIES, params={"category_status": STATUS_ALL}, headers=headers
+    )
+
+    assert response.status_code == status.HTTP_200_OK
+
+    return {item["id"]: item for item in response.json()["items"]}
+
+
+@pytest.fixture
+async def archived_child(
+    client: AsyncClient, authenticated_user: AuthenticatedUser, created_parent: CategoryData
+) -> CategoryData:
+    """A child archived on its own, before anything happens to its parent."""
+    headers = authenticated_user["headers"]
+    child = await create_category(
+        client,
+        category_payload(ARCHIVED_CHILD_NAME, parent_id=created_parent["id"]),
+        headers,
+    )
+    await archive_category(client, child["id"], headers)
+
+    return child
 
 
 class TestCreateCategory:
@@ -1426,6 +1456,40 @@ class TestArchiveCategory:
 
         assert "detail" in response.json()
 
+    async def test_archive_category_archives_active_children_with_same_time(
+        self,
+        client: AsyncClient,
+        authenticated_user: AuthenticatedUser,
+        created_parent: CategoryData,
+        created_child: CategoryData,
+    ):
+        headers = authenticated_user["headers"]
+
+        await archive_category(client, created_parent["id"], headers)
+
+        categories = await get_all_categories_by_id(client, headers)
+        parent_archived_at = categories[created_parent["id"]]["archived_at"]
+        assert parent_archived_at is not None
+        assert categories[created_child["id"]]["archived_at"] == parent_archived_at
+
+    async def test_archive_category_keeps_time_of_archived_child(
+        self,
+        client: AsyncClient,
+        authenticated_user: AuthenticatedUser,
+        created_parent: CategoryData,
+        archived_child: CategoryData,
+    ):
+        headers = authenticated_user["headers"]
+        child_archived_at = (await get_all_categories_by_id(client, headers))[archived_child["id"]][
+            "archived_at"
+        ]
+
+        await archive_category(client, created_parent["id"], headers)
+
+        categories = await get_all_categories_by_id(client, headers)
+        assert categories[archived_child["id"]]["archived_at"] == child_archived_at
+        assert categories[created_parent["id"]]["archived_at"] != child_archived_at
+
     async def test_archive_category_without_token(
         self,
         client: AsyncClient,
@@ -1532,6 +1596,72 @@ class TestRestoreCategory:
 
         assert "detail" in response.json()
 
+    async def test_restore_category_restores_children_archived_with_it(
+        self,
+        client: AsyncClient,
+        authenticated_user: AuthenticatedUser,
+        created_parent: CategoryData,
+        created_child: CategoryData,
+    ):
+        headers = authenticated_user["headers"]
+        await archive_category(client, created_parent["id"], headers)
+
+        await restore_category(client, created_parent["id"], headers)
+
+        categories = await get_all_categories_by_id(client, headers)
+        assert categories[created_parent["id"]]["archived_at"] is None
+        assert categories[created_child["id"]]["archived_at"] is None
+
+    async def test_restore_category_keeps_child_archived_before_parent(
+        self,
+        client: AsyncClient,
+        authenticated_user: AuthenticatedUser,
+        created_parent: CategoryData,
+        archived_child: CategoryData,
+    ):
+        headers = authenticated_user["headers"]
+        child_archived_at = (await get_all_categories_by_id(client, headers))[archived_child["id"]][
+            "archived_at"
+        ]
+        await archive_category(client, created_parent["id"], headers)
+
+        await restore_category(client, created_parent["id"], headers)
+
+        categories = await get_all_categories_by_id(client, headers)
+        assert categories[created_parent["id"]]["archived_at"] is None
+        assert categories[archived_child["id"]]["archived_at"] == child_archived_at
+
+    async def test_restore_category_child_under_archived_parent_conflicts(
+        self,
+        client: AsyncClient,
+        authenticated_user: AuthenticatedUser,
+        created_parent: CategoryData,
+        archived_child: CategoryData,
+    ):
+        headers = authenticated_user["headers"]
+        await archive_category(client, created_parent["id"], headers)
+
+        response = await client.post(
+            f"{API_CATEGORIES}/{archived_child['id']}/restore", headers=headers
+        )
+
+        assert response.status_code == status.HTTP_409_CONFLICT
+        assert_no_field_errors(response, ErrorCode.ARCHIVED)
+
+    async def test_restore_category_child_under_active_parent_succeeds(
+        self,
+        client: AsyncClient,
+        authenticated_user: AuthenticatedUser,
+        archived_child: CategoryData,
+    ):
+        response = await client.post(
+            f"{API_CATEGORIES}/{archived_child['id']}/restore",
+            headers=authenticated_user["headers"],
+        )
+
+        assert response.status_code == status.HTTP_200_OK
+        assert response.json()["archived_at"] is None
+
     async def test_restore_category_without_token(
         self,
         client: AsyncClient,
@@ -1590,3 +1720,45 @@ class TestUpdateCategoryConcurrency:
         assert first_response.status_code == status.HTTP_200_OK
         assert second_response.status_code == status.HTTP_409_CONFLICT
         assert_field_error(second_response, ErrorCode.NESTING_TOO_DEEP, ["body", "parent_id"])
+
+
+class TestArchiveCategoryConcurrency:
+    @pytest.fixture
+    def headers(self, independent_login_tokens: dict[str, str]) -> dict[str, str]:
+        return {"Authorization": f"Bearer {independent_login_tokens['access_token']}"}
+
+    async def test_archive_category_child_created_meanwhile_is_archived_with_parent(
+        self,
+        independent_client: AsyncClient,
+        independent_session_factory: async_sessionmaker[AsyncSession],
+        headers: dict[str, str],
+        mocker: MockerFixture,
+    ):
+        """The child is being added under the locked parent while the parent is archived. The
+        archive waits for the lock and must still catch the child that has just committed."""
+        parent = await create_category(independent_client, category_payload(PARENT_NAME), headers)
+        gate = FirstCallGate()
+        mocker.patch.object(
+            CategoryRepository,
+            "add",
+            autospec=True,
+            side_effect=gate.wrap(CategoryRepository.add),
+        )
+
+        create_response, archive_response = await run_second_behind_first(
+            independent_client.post(
+                API_CATEGORIES,
+                json=category_payload(CHILD_NAME, parent_id=parent["id"]),
+                headers=headers,
+            ),
+            independent_client.delete(f"{API_CATEGORIES}/{parent['id']}", headers=headers),
+            gate=gate,
+            session_factory=independent_session_factory,
+        )
+
+        assert create_response.status_code == status.HTTP_201_CREATED
+        assert archive_response.status_code == status.HTTP_204_NO_CONTENT
+        categories = await get_all_categories_by_id(independent_client, headers)
+        parent_archived_at = categories[parent["id"]]["archived_at"]
+        assert parent_archived_at is not None
+        assert categories[create_response.json()["id"]]["archived_at"] == parent_archived_at
