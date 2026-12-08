@@ -284,14 +284,19 @@ def register_payload(
 
 
 def category_payload(
-    name: str = "Test category", category_type: CategoryType = CategoryType.ANY
-) -> dict[str, str]:
-    return {"name": name, "type": category_type.value}
+    name: str = "Test category",
+    category_type: CategoryType = CategoryType.ANY,
+    parent_id: int | None = None,
+) -> dict[str, object]:
+    payload: dict[str, object] = {"name": name, "type": category_type.value}
+    if parent_id is not None:
+        payload["parent_id"] = parent_id
+    return payload
 
 
 async def create_category(
     client: AsyncClient,
-    payload: dict[str, str],
+    payload: dict[str, object],
     headers: dict[str, str],
 ) -> CategoryData:
     response = await client.post(

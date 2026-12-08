@@ -1,6 +1,7 @@
 from datetime import UTC, datetime
 
 import pytest
+from structlog.testing import capture_logs
 
 from app.core import UnitOfWork
 from app.core.exceptions import (
@@ -92,8 +93,10 @@ class TestUpdateCategory:
         category_id = existing_category.id
         user_id = existing_category.user_id
 
-        category_repo_mock.get_by_id.return_value = existing_category
+        category_repo_mock.get_by_ids_for_update.return_value = [existing_category]
         category_repo_mock.get_by_user_and_name.return_value = None
+        category_repo_mock.has_children.return_value = False
+        category_repo_mock.has_budgets.return_value = False
 
         category_repo_mock.update.side_effect = as_persisted
 
@@ -110,7 +113,7 @@ class TestUpdateCategory:
             user_id=user_id,
         )
 
-        category_repo_mock.get_by_id.assert_called_once_with(category_id)
+        category_repo_mock.get_by_ids_for_update.assert_called_once_with({category_id}, user_id)
 
         category_repo_mock.get_by_user_and_name.assert_called_once_with(user_id, data.name)
 
@@ -128,10 +131,13 @@ class TestUpdateCategory:
         category_id = 999
         user_id = 1
 
+        category_repo_mock.get_by_ids_for_update.return_value = []
         category_repo_mock.get_by_id.return_value = None
 
-        with pytest.raises(NotFoundException, match="Category not found"):
+        with capture_logs() as logs, pytest.raises(NotFoundException, match="Category not found"):
             await category_service.update_category(category_id, data, user_id)
+
+        assert logs == []
 
         category_repo_mock.update.assert_not_called()
 
@@ -147,10 +153,13 @@ class TestUpdateCategory:
     ):
         wrong_user_id = existing_category.user_id + 1
 
+        category_repo_mock.get_by_ids_for_update.return_value = []
         category_repo_mock.get_by_id.return_value = existing_category
 
-        with pytest.raises(NotFoundException, match="Category not found"):
+        with capture_logs() as logs, pytest.raises(NotFoundException, match="Category not found"):
             await category_service.update_category(existing_category.id, data, wrong_user_id)
+
+        assert [log["event"] for log in logs] == ["category_permission_denied"]
 
         category_repo_mock.update.assert_not_called()
 
@@ -164,7 +173,7 @@ class TestUpdateCategory:
         existing_category: Category,
         data: CategoryUpdate,
     ):
-        category_repo_mock.get_by_id.return_value = existing_category
+        category_repo_mock.get_by_ids_for_update.return_value = [existing_category]
 
         duplicate_category = make_category(
             id=existing_category.id + 1,

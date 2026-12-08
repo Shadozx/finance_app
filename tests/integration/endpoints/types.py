@@ -17,6 +17,7 @@ class CategoryData(TypedDict):
     id: int
     name: str
     type: str
+    parent_id: int | None
     user_id: int
     created_at: str
     updated_at: str

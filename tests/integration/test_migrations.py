@@ -37,11 +37,15 @@ SESSION_REVOCATION_REVISION = "8ba7b4d10ebb"
 REFRESH_GENERATION_REVISION = "e15e6b228c4b"
 PASSWORD_VERSION_REVISION = "e6dbc97b18b9"
 USERNAME_CASE_REVISION = "3a435a909cd2"
+CATEGORY_PARENT_REVISION = "744cae7a880f"
 
 USERNAME = "TestUser"
 USERNAME_OTHER_CASE = USERNAME.lower()
 OTHER_USER_EMAIL = "other_user@test.com"
 OLD_USERNAME_CONSTRAINT = "users_username_key"
+OWN_PARENT_CONSTRAINT = "check_category_not_own_parent"
+CATEGORY_NAME = "Food"
+OTHER_CATEGORY_NAME = "Transport"
 USERNAME_INDEX = "uq_users_username_lower"
 
 # Every user_sessions column that exists before the refresh generation is added
@@ -253,6 +257,15 @@ class TestDataMigrations:
             email=email or f"{username}@test.com",
             hashed_password="hashed_password",
             password_version=INITIAL_PASSWORD_VERSION,
+        )
+
+    async def insert_category_named(self, engine: AsyncEngine, user_id: int, name: str) -> int:
+        return await insert(
+            engine,
+            "INSERT INTO categories (name, type, user_id, created_at, updated_at)"
+            " VALUES (:name, 'ANY', :user_id, now(), now()) RETURNING id",
+            name=name,
+            user_id=user_id,
         )
 
     async def insert_category(self, engine: AsyncEngine, user_id: int) -> int:
@@ -959,3 +972,59 @@ class TestDataMigrations:
 
         row = await fetch_row(migrations_engine, "SELECT username FROM users")
         assert row.username == USERNAME
+
+    async def test_category_parent_upgrade_leaves_existing_categories_top_level(
+        self,
+        migrations_engine: AsyncEngine,
+        alembic_config: Config,
+    ):
+        await upgrade(migrations_engine, alembic_config, before(CATEGORY_PARENT_REVISION))
+        user_id = await self.insert_user_named(migrations_engine, USERNAME)
+        await self.insert_category_named(migrations_engine, user_id, CATEGORY_NAME)
+        await self.insert_category_named(migrations_engine, user_id, OTHER_CATEGORY_NAME)
+
+        await upgrade(migrations_engine, alembic_config, CATEGORY_PARENT_REVISION)
+
+        row = await fetch_row(
+            migrations_engine,
+            "SELECT count(*) AS categories, count(parent_id) AS with_parent FROM categories",
+        )
+        assert row.categories == 2
+        assert row.with_parent == 0
+
+    async def test_category_parent_upgrade_own_parent_raises_integrity_error(
+        self,
+        migrations_engine: AsyncEngine,
+        alembic_config: Config,
+    ):
+        await upgrade(migrations_engine, alembic_config, CATEGORY_PARENT_REVISION)
+        user_id = await self.insert_user_named(migrations_engine, USERNAME)
+        category_id = await self.insert_category_named(migrations_engine, user_id, CATEGORY_NAME)
+
+        with pytest.raises(IntegrityError, match=OWN_PARENT_CONSTRAINT):
+            await insert(
+                migrations_engine,
+                "UPDATE categories SET parent_id = id WHERE id = :category_id",
+                category_id=category_id,
+            )
+
+    async def test_category_parent_downgrade_removes_parent_column_and_keeps_categories(
+        self,
+        migrations_engine: AsyncEngine,
+        alembic_config: Config,
+    ):
+        await upgrade(migrations_engine, alembic_config, CATEGORY_PARENT_REVISION)
+        user_id = await self.insert_user_named(migrations_engine, USERNAME)
+        await self.insert_category_named(migrations_engine, user_id, CATEGORY_NAME)
+
+        await downgrade(migrations_engine, alembic_config, before(CATEGORY_PARENT_REVISION))
+
+        row = await fetch_row(
+            migrations_engine,
+            "SELECT (SELECT count(*) FROM categories) AS categories,"
+            " (SELECT count(*) FROM information_schema.columns"
+            "  WHERE table_name = 'categories' AND column_name = 'parent_id') AS parent_columns",
+        )
+        assert row.categories == 1
+        assert row.parent_columns == 0
+        assert not await constraint_exists(migrations_engine, OWN_PARENT_CONSTRAINT)

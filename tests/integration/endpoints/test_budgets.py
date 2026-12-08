@@ -1,9 +1,11 @@
 import pytest
 from fastapi import status
 from httpx import AsyncClient
+from sqlalchemy import update
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.error_codes import ErrorCode, FieldErrorCode
-from app.models import CategoryType
+from app.models import Category, CategoryType
 from app.schemas.pagination import MAX_PAGE_OFFSET
 from tests.integration.endpoints.helpers import (
     MAX_AMOUNT_VALUE,
@@ -893,14 +895,17 @@ class TestUpdateBudget:
         created_budget: BudgetData,
         created_category: CategoryData,
         active_currency: CurrencyData,
+        test_session: AsyncSession,
     ):
         headers = authenticated_user["headers"]
-        category_response = await client.put(
-            f"/api/v1/categories/{created_category['id']}",
-            json=category_payload(created_category["name"], category_type=CategoryType.INCOME),
-            headers=headers,
+        # The category endpoint refuses this change while a budget uses the category, so the
+        # state of a budget that outlived its category's type is written to the database directly
+        await test_session.execute(
+            update(Category)
+            .where(Category.id == created_category["id"])
+            .values(type=CategoryType.INCOME)
         )
-        assert category_response.status_code == status.HTTP_200_OK
+        await test_session.commit()
         new_amount = "999.00"
         payload = budget_payload(
             amount=new_amount,

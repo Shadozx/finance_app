@@ -1,24 +1,86 @@
 import pytest
 from fastapi import status
 from httpx import AsyncClient
+from pytest_mock import MockerFixture
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.core.error_codes import ErrorCode, FieldErrorCode
 from app.models import CategoryType
+from app.repositories import CategoryRepository
 from app.schemas.pagination import MAX_PAGE_OFFSET
 from app.schemas.validators import MAX_NAME_LENGTH
+from app.services.category_service import CATEGORY_OWN_PARENT_MESSAGE
 from app.services.default_categories import DEFAULT_CATEGORIES
 from tests.integration.endpoints.helpers import (
+    FirstCallGate,
     archive_category,
     assert_field_error,
     assert_validation_error,
     category_payload,
     create_category,
+    run_second_behind_first,
 )
-from tests.integration.endpoints.types import AuthenticatedUser, CategoryData
+from tests.integration.endpoints.types import AuthenticatedUser, CategoryData, CurrencyData
 
 API_CATEGORIES = "/api/v1/categories"
 API_AUTH_REGISTER = "/api/v1/auth/register"
 API_AUTH_LOGIN = "/api/v1/auth/login"
+API_BUDGETS = "/api/v1/budgets"
+
+# Above any id the sequences reach in a run: 999 can belong to a default category by then
+UNKNOWN_CATEGORY_ID = 2_147_483_647
+PARENT_NAME = "Parent"
+CHILD_NAME = "Child"
+OTHER_PARENT_NAME = "Other parent"
+GRANDCHILD_NAME = "Grandchild"
+ARCHIVED_CHILD_NAME = "Archived child"
+RENAMED_NAME = "Renamed"
+RACE_CATEGORY_NAMES = ("X", "Y", "Z")
+BUDGET_AMOUNT = "5000.00"
+BUDGET_START_DATE = "2026-07-01"
+BUDGET_END_DATE = "2026-07-31"
+STATUS_ALL = "all"
+
+
+@pytest.fixture
+async def created_parent(
+    client: AsyncClient, authenticated_user: AuthenticatedUser
+) -> CategoryData:
+    return await create_category(
+        client, category_payload(PARENT_NAME), authenticated_user["headers"]
+    )
+
+
+@pytest.fixture
+async def created_child(
+    client: AsyncClient, authenticated_user: AuthenticatedUser, created_parent: CategoryData
+) -> CategoryData:
+    return await create_category(
+        client,
+        category_payload(CHILD_NAME, parent_id=created_parent["id"]),
+        authenticated_user["headers"],
+    )
+
+
+async def create_budget_on(
+    client: AsyncClient,
+    headers: dict[str, str],
+    category: CategoryData,
+    currency: CurrencyData,
+) -> None:
+    response = await client.post(
+        API_BUDGETS,
+        json={
+            "amount": BUDGET_AMOUNT,
+            "currency_code": currency["code"],
+            "category_id": category["id"],
+            "start_date": BUDGET_START_DATE,
+            "end_date": BUDGET_END_DATE,
+        },
+        headers=headers,
+    )
+
+    assert response.status_code == status.HTTP_201_CREATED
 
 
 class TestCreateCategory:
@@ -206,6 +268,152 @@ class TestCreateCategory:
         detail = response.json()["errors"][0]["detail"]
         assert detail == "Category name must be less than 100 characters"
 
+    @pytest.mark.parametrize("category_type", list(CategoryType))
+    async def test_create_category_with_parent_returns_parent_id(
+        self,
+        client: AsyncClient,
+        authenticated_user: AuthenticatedUser,
+        category_type: CategoryType,
+    ):
+        headers = authenticated_user["headers"]
+        parent = await create_category(
+            client, category_payload(PARENT_NAME, category_type), headers
+        )
+
+        response = await client.post(
+            API_CATEGORIES,
+            json=category_payload(CHILD_NAME, category_type, parent_id=parent["id"]),
+            headers=headers,
+        )
+
+        assert response.status_code == status.HTTP_201_CREATED
+        assert response.json()["parent_id"] == parent["id"]
+
+    async def test_create_category_without_parent_returns_null_parent_id(
+        self, client: AsyncClient, authenticated_user: AuthenticatedUser
+    ):
+        response = await client.post(
+            API_CATEGORIES, json=category_payload(), headers=authenticated_user["headers"]
+        )
+
+        assert response.status_code == status.HTTP_201_CREATED
+        assert response.json()["parent_id"] is None
+
+    async def test_create_category_unknown_parent_not_found(
+        self, client: AsyncClient, authenticated_user: AuthenticatedUser
+    ):
+        response = await client.post(
+            API_CATEGORIES,
+            json=category_payload(parent_id=UNKNOWN_CATEGORY_ID),
+            headers=authenticated_user["headers"],
+        )
+
+        assert response.status_code == status.HTTP_404_NOT_FOUND
+        assert_field_error(response, ErrorCode.NOT_FOUND, ["body", "parent_id"])
+
+    async def test_create_category_parent_of_other_user_not_found(
+        self,
+        client: AsyncClient,
+        authenticated_user: AuthenticatedUser,
+        other_authenticated_user: AuthenticatedUser,
+    ):
+        other_parent = await create_category(
+            client, category_payload(OTHER_PARENT_NAME), other_authenticated_user["headers"]
+        )
+
+        response = await client.post(
+            API_CATEGORIES,
+            json=category_payload(parent_id=other_parent["id"]),
+            headers=authenticated_user["headers"],
+        )
+
+        assert response.status_code == status.HTTP_404_NOT_FOUND
+        assert_field_error(response, ErrorCode.NOT_FOUND, ["body", "parent_id"])
+
+    async def test_create_category_archived_parent_conflicts(
+        self,
+        client: AsyncClient,
+        authenticated_user: AuthenticatedUser,
+        archived_category: CategoryData,
+    ):
+        response = await client.post(
+            API_CATEGORIES,
+            json=category_payload(parent_id=archived_category["id"]),
+            headers=authenticated_user["headers"],
+        )
+
+        assert response.status_code == status.HTTP_409_CONFLICT
+        assert_field_error(response, ErrorCode.ARCHIVED, ["body", "parent_id"])
+
+    async def test_create_category_child_as_parent_conflicts(
+        self,
+        client: AsyncClient,
+        authenticated_user: AuthenticatedUser,
+        created_child: CategoryData,
+    ):
+        response = await client.post(
+            API_CATEGORIES,
+            json=category_payload(GRANDCHILD_NAME, parent_id=created_child["id"]),
+            headers=authenticated_user["headers"],
+        )
+
+        assert response.status_code == status.HTTP_409_CONFLICT
+        assert_field_error(response, ErrorCode.NESTING_TOO_DEEP, ["body", "parent_id"])
+
+    @pytest.mark.parametrize(
+        "parent_type, child_type",
+        [
+            pytest.param(
+                CategoryType.EXPENSE, CategoryType.INCOME, id="expense_parent_income_child"
+            ),
+            pytest.param(
+                CategoryType.INCOME, CategoryType.EXPENSE, id="income_parent_expense_child"
+            ),
+            pytest.param(CategoryType.ANY, CategoryType.EXPENSE, id="any_parent_expense_child"),
+            pytest.param(CategoryType.EXPENSE, CategoryType.ANY, id="expense_parent_any_child"),
+        ],
+    )
+    async def test_create_category_type_other_than_parent_conflicts(
+        self,
+        client: AsyncClient,
+        authenticated_user: AuthenticatedUser,
+        parent_type: CategoryType,
+        child_type: CategoryType,
+    ):
+        headers = authenticated_user["headers"]
+        parent = await create_category(client, category_payload(PARENT_NAME, parent_type), headers)
+
+        response = await client.post(
+            API_CATEGORIES,
+            json=category_payload(CHILD_NAME, child_type, parent_id=parent["id"]),
+            headers=headers,
+        )
+
+        assert response.status_code == status.HTTP_409_CONFLICT
+        assert_field_error(response, ErrorCode.TYPE_MISMATCH, ["body", "parent_id"])
+
+    @pytest.mark.parametrize(
+        "parent_id",
+        [
+            pytest.param("parent", id="string"),
+            pytest.param(1.5, id="fraction"),
+            pytest.param([1], id="list"),
+        ],
+    )
+    async def test_create_category_invalid_parent_id_rejected(
+        self,
+        client: AsyncClient,
+        authenticated_user: AuthenticatedUser,
+        parent_id: object,
+    ):
+        payload = {**category_payload(), "parent_id": parent_id}
+
+        response = await client.post(
+            API_CATEGORIES, json=payload, headers=authenticated_user["headers"]
+        )
+
+        assert response.status_code == status.HTTP_422_UNPROCESSABLE_CONTENT
+
     async def test_create_category_without_token(self, client: AsyncClient):
         response = await client.post(
             API_CATEGORIES,
@@ -333,7 +541,9 @@ class TestGetCategories:
         await archive_category(client, category["id"], authenticated_user["headers"])
 
         response = await client.get(
-            API_CATEGORIES, headers=authenticated_user["headers"], params={"category_status": "all"}
+            API_CATEGORIES,
+            headers=authenticated_user["headers"],
+            params={"category_status": STATUS_ALL},
         )
 
         assert response.status_code == status.HTTP_200_OK
@@ -547,6 +757,20 @@ class TestGetCategories:
 
         assert "detail" in response.json()
 
+    async def test_get_categories_returns_parent_id(
+        self,
+        client: AsyncClient,
+        authenticated_user: AuthenticatedUser,
+        created_parent: CategoryData,
+        created_child: CategoryData,
+    ):
+        response = await client.get(API_CATEGORIES, headers=authenticated_user["headers"])
+
+        assert response.status_code == status.HTTP_200_OK
+        parent_ids = {item["id"]: item["parent_id"] for item in response.json()["items"]}
+        assert parent_ids[created_parent["id"]] is None
+        assert parent_ids[created_child["id"]] == created_parent["id"]
+
 
 class TestUpdateCategory:
     @pytest.mark.parametrize("category_type", list(CategoryType))
@@ -728,7 +952,9 @@ class TestUpdateCategory:
         foreign = await client.put(
             f"{API_CATEGORIES}/{created_category['id']}", json=payload, headers=headers
         )
-        missing = await client.put(f"{API_CATEGORIES}/999", json=payload, headers=headers)
+        missing = await client.put(
+            f"{API_CATEGORIES}/{UNKNOWN_CATEGORY_ID}", json=payload, headers=headers
+        )
 
         assert foreign.status_code == status.HTTP_404_NOT_FOUND
         assert foreign.status_code == missing.status_code
@@ -742,12 +968,362 @@ class TestUpdateCategory:
         payload = category_payload("Salary")
 
         response = await client.put(
-            f"{API_CATEGORIES}/999", json=payload, headers=authenticated_user["headers"]
+            f"{API_CATEGORIES}/{UNKNOWN_CATEGORY_ID}",
+            json=payload,
+            headers=authenticated_user["headers"],
         )
 
         assert response.status_code == status.HTTP_404_NOT_FOUND
 
         assert "detail" in response.json()
+
+    async def test_update_category_moves_under_parent_succeeds(
+        self,
+        client: AsyncClient,
+        authenticated_user: AuthenticatedUser,
+        created_parent: CategoryData,
+        created_category: CategoryData,
+    ):
+        response = await client.put(
+            f"{API_CATEGORIES}/{created_category['id']}",
+            json=category_payload(created_category["name"], parent_id=created_parent["id"]),
+            headers=authenticated_user["headers"],
+        )
+
+        assert response.status_code == status.HTTP_200_OK
+        assert response.json()["parent_id"] == created_parent["id"]
+
+    async def test_update_category_moves_to_other_parent_succeeds(
+        self,
+        client: AsyncClient,
+        authenticated_user: AuthenticatedUser,
+        created_child: CategoryData,
+    ):
+        headers = authenticated_user["headers"]
+        other_parent = await create_category(client, category_payload(OTHER_PARENT_NAME), headers)
+
+        response = await client.put(
+            f"{API_CATEGORIES}/{created_child['id']}",
+            json=category_payload(created_child["name"], parent_id=other_parent["id"]),
+            headers=headers,
+        )
+
+        assert response.status_code == status.HTTP_200_OK
+        assert response.json()["parent_id"] == other_parent["id"]
+
+    async def test_update_category_null_parent_id_detaches_from_parent(
+        self,
+        client: AsyncClient,
+        authenticated_user: AuthenticatedUser,
+        created_child: CategoryData,
+    ):
+        payload = {**category_payload(created_child["name"]), "parent_id": None}
+
+        response = await client.put(
+            f"{API_CATEGORIES}/{created_child['id']}",
+            json=payload,
+            headers=authenticated_user["headers"],
+        )
+
+        assert response.status_code == status.HTTP_200_OK
+        assert response.json()["parent_id"] is None
+
+    async def test_update_category_without_parent_id_detaches_from_parent(
+        self,
+        client: AsyncClient,
+        authenticated_user: AuthenticatedUser,
+        created_child: CategoryData,
+    ):
+        """PUT replaces the whole category, as everywhere else: an absent parent_id is no parent."""
+        response = await client.put(
+            f"{API_CATEGORIES}/{created_child['id']}",
+            json=category_payload(created_child["name"]),
+            headers=authenticated_user["headers"],
+        )
+
+        assert response.status_code == status.HTTP_200_OK
+        assert response.json()["parent_id"] is None
+
+    async def test_update_category_own_parent_rejected(
+        self,
+        client: AsyncClient,
+        authenticated_user: AuthenticatedUser,
+        created_category: CategoryData,
+    ):
+        response = await client.put(
+            f"{API_CATEGORIES}/{created_category['id']}",
+            json=category_payload(created_category["name"], parent_id=created_category["id"]),
+            headers=authenticated_user["headers"],
+        )
+
+        assert response.status_code == status.HTTP_422_UNPROCESSABLE_CONTENT
+        assert_field_error(
+            response,
+            ErrorCode.VALIDATION_FAILED,
+            ["body", "parent_id"],
+            FieldErrorCode.MUST_DIFFER,
+            detail=CATEGORY_OWN_PARENT_MESSAGE,
+        )
+
+    async def test_update_category_unknown_parent_not_found(
+        self,
+        client: AsyncClient,
+        authenticated_user: AuthenticatedUser,
+        created_category: CategoryData,
+    ):
+        response = await client.put(
+            f"{API_CATEGORIES}/{created_category['id']}",
+            json=category_payload(created_category["name"], parent_id=UNKNOWN_CATEGORY_ID),
+            headers=authenticated_user["headers"],
+        )
+
+        assert response.status_code == status.HTTP_404_NOT_FOUND
+        assert_field_error(response, ErrorCode.NOT_FOUND, ["body", "parent_id"])
+
+    async def test_update_category_parent_of_other_user_not_found(
+        self,
+        client: AsyncClient,
+        authenticated_user: AuthenticatedUser,
+        other_authenticated_user: AuthenticatedUser,
+        created_category: CategoryData,
+    ):
+        other_parent = await create_category(
+            client, category_payload(OTHER_PARENT_NAME), other_authenticated_user["headers"]
+        )
+
+        response = await client.put(
+            f"{API_CATEGORIES}/{created_category['id']}",
+            json=category_payload(created_category["name"], parent_id=other_parent["id"]),
+            headers=authenticated_user["headers"],
+        )
+
+        assert response.status_code == status.HTTP_404_NOT_FOUND
+        assert_field_error(response, ErrorCode.NOT_FOUND, ["body", "parent_id"])
+
+    async def test_update_category_archived_parent_conflicts(
+        self,
+        client: AsyncClient,
+        authenticated_user: AuthenticatedUser,
+        created_category: CategoryData,
+        archived_category: CategoryData,
+    ):
+        response = await client.put(
+            f"{API_CATEGORIES}/{created_category['id']}",
+            json=category_payload(created_category["name"], parent_id=archived_category["id"]),
+            headers=authenticated_user["headers"],
+        )
+
+        assert response.status_code == status.HTTP_409_CONFLICT
+        assert_field_error(response, ErrorCode.ARCHIVED, ["body", "parent_id"])
+
+    async def test_update_category_unchanged_archived_parent_allowed(
+        self,
+        client: AsyncClient,
+        authenticated_user: AuthenticatedUser,
+        created_parent: CategoryData,
+        created_child: CategoryData,
+    ):
+        headers = authenticated_user["headers"]
+        await archive_category(client, created_parent["id"], headers)
+
+        response = await client.put(
+            f"{API_CATEGORIES}/{created_child['id']}",
+            json=category_payload(RENAMED_NAME, parent_id=created_parent["id"]),
+            headers=headers,
+        )
+
+        assert response.status_code == status.HTTP_200_OK
+        assert response.json()["parent_id"] == created_parent["id"]
+
+    async def test_update_category_child_as_parent_conflicts(
+        self,
+        client: AsyncClient,
+        authenticated_user: AuthenticatedUser,
+        created_child: CategoryData,
+        created_category: CategoryData,
+    ):
+        response = await client.put(
+            f"{API_CATEGORIES}/{created_category['id']}",
+            json=category_payload(created_category["name"], parent_id=created_child["id"]),
+            headers=authenticated_user["headers"],
+        )
+
+        assert response.status_code == status.HTTP_409_CONFLICT
+        assert_field_error(response, ErrorCode.NESTING_TOO_DEEP, ["body", "parent_id"])
+
+    async def test_update_category_with_children_as_child_conflicts(
+        self,
+        client: AsyncClient,
+        authenticated_user: AuthenticatedUser,
+        created_parent: CategoryData,
+        created_child: CategoryData,
+        created_category: CategoryData,
+    ):
+        response = await client.put(
+            f"{API_CATEGORIES}/{created_parent['id']}",
+            json=category_payload(created_parent["name"], parent_id=created_category["id"]),
+            headers=authenticated_user["headers"],
+        )
+
+        assert response.status_code == status.HTTP_409_CONFLICT
+        assert_field_error(response, ErrorCode.NESTING_TOO_DEEP, ["body", "parent_id"])
+
+    async def test_update_category_type_other_than_new_parent_conflicts(
+        self,
+        client: AsyncClient,
+        authenticated_user: AuthenticatedUser,
+        created_parent: CategoryData,
+        created_category: CategoryData,
+    ):
+        response = await client.put(
+            f"{API_CATEGORIES}/{created_category['id']}",
+            json=category_payload(
+                created_category["name"], CategoryType.EXPENSE, parent_id=created_parent["id"]
+            ),
+            headers=authenticated_user["headers"],
+        )
+
+        assert response.status_code == status.HTTP_409_CONFLICT
+        assert_field_error(response, ErrorCode.TYPE_MISMATCH, ["body", "parent_id"])
+
+    async def test_update_category_child_type_other_than_parent_conflicts(
+        self,
+        client: AsyncClient,
+        authenticated_user: AuthenticatedUser,
+        created_parent: CategoryData,
+        created_child: CategoryData,
+    ):
+        response = await client.put(
+            f"{API_CATEGORIES}/{created_child['id']}",
+            json=category_payload(
+                created_child["name"], CategoryType.INCOME, parent_id=created_parent["id"]
+            ),
+            headers=authenticated_user["headers"],
+        )
+
+        assert response.status_code == status.HTTP_409_CONFLICT
+        assert_field_error(response, ErrorCode.TYPE_MISMATCH, ["body", "parent_id"])
+
+    async def test_update_category_type_change_updates_children_including_archived(
+        self,
+        client: AsyncClient,
+        authenticated_user: AuthenticatedUser,
+        created_parent: CategoryData,
+        created_child: CategoryData,
+    ):
+        headers = authenticated_user["headers"]
+        archived_child = await create_category(
+            client,
+            category_payload(ARCHIVED_CHILD_NAME, parent_id=created_parent["id"]),
+            headers,
+        )
+        await archive_category(client, archived_child["id"], headers)
+
+        response = await client.put(
+            f"{API_CATEGORIES}/{created_parent['id']}",
+            json=category_payload(created_parent["name"], CategoryType.INCOME),
+            headers=headers,
+        )
+
+        assert response.status_code == status.HTTP_200_OK
+        categories_response = await client.get(
+            API_CATEGORIES, params={"category_status": STATUS_ALL}, headers=headers
+        )
+        family_ids = {created_parent["id"], created_child["id"], archived_child["id"]}
+        family_types = [
+            item["type"] for item in categories_response.json()["items"] if item["id"] in family_ids
+        ]
+        assert family_types == [CategoryType.INCOME] * len(family_ids)
+
+    async def test_update_category_unchanged_type_leaves_children_unchanged(
+        self,
+        client: AsyncClient,
+        authenticated_user: AuthenticatedUser,
+        created_parent: CategoryData,
+        created_child: CategoryData,
+    ):
+        headers = authenticated_user["headers"]
+
+        response = await client.put(
+            f"{API_CATEGORIES}/{created_parent['id']}",
+            json=category_payload(RENAMED_NAME),
+            headers=headers,
+        )
+
+        assert response.status_code == status.HTTP_200_OK
+        categories_response = await client.get(API_CATEGORIES, headers=headers)
+        types_by_id = {item["id"]: item["type"] for item in categories_response.json()["items"]}
+        assert types_by_id[created_child["id"]] == created_child["type"]
+
+    @pytest.mark.parametrize(
+        "budget_on",
+        [
+            pytest.param("category", id="budget_on_category"),
+            pytest.param("child", id="budget_on_child"),
+        ],
+    )
+    async def test_update_category_type_change_to_income_with_budget_conflicts(
+        self,
+        client: AsyncClient,
+        authenticated_user: AuthenticatedUser,
+        active_currency: CurrencyData,
+        created_parent: CategoryData,
+        created_child: CategoryData,
+        budget_on: str,
+    ):
+        headers = authenticated_user["headers"]
+        budget_category = created_parent if budget_on == "category" else created_child
+        await create_budget_on(client, headers, budget_category, active_currency)
+
+        response = await client.put(
+            f"{API_CATEGORIES}/{created_parent['id']}",
+            json=category_payload(created_parent["name"], CategoryType.INCOME),
+            headers=headers,
+        )
+
+        assert response.status_code == status.HTTP_409_CONFLICT
+        assert_field_error(response, ErrorCode.TYPE_MISMATCH, ["body", "type"])
+
+    @pytest.mark.parametrize(
+        "new_type",
+        [
+            pytest.param(CategoryType.EXPENSE, id="expense"),
+            pytest.param(CategoryType.ANY, id="any"),
+        ],
+    )
+    async def test_update_category_type_change_fit_for_expenses_with_budget_allowed(
+        self,
+        client: AsyncClient,
+        authenticated_user: AuthenticatedUser,
+        active_currency: CurrencyData,
+        created_parent: CategoryData,
+        created_child: CategoryData,
+        new_type: CategoryType,
+    ):
+        headers = authenticated_user["headers"]
+        await create_budget_on(client, headers, created_child, active_currency)
+
+        response = await client.put(
+            f"{API_CATEGORIES}/{created_parent['id']}",
+            json=category_payload(created_parent["name"], new_type),
+            headers=headers,
+        )
+
+        assert response.status_code == status.HTTP_200_OK
+
+    async def test_update_category_type_change_to_income_without_budget_succeeds(
+        self,
+        client: AsyncClient,
+        authenticated_user: AuthenticatedUser,
+        created_category: CategoryData,
+    ):
+        response = await client.put(
+            f"{API_CATEGORIES}/{created_category['id']}",
+            json=category_payload(created_category["name"], CategoryType.INCOME),
+            headers=authenticated_user["headers"],
+        )
+
+        assert response.status_code == status.HTTP_200_OK
 
     async def test_update_category_without_token(
         self,
@@ -810,7 +1386,7 @@ class TestArchiveCategory:
         authenticated_user: AuthenticatedUser,
     ):
         response = await client.delete(
-            f"{API_CATEGORIES}/999", headers=authenticated_user["headers"]
+            f"{API_CATEGORIES}/{UNKNOWN_CATEGORY_ID}", headers=authenticated_user["headers"]
         )
 
         assert response.status_code == status.HTTP_404_NOT_FOUND
@@ -921,7 +1497,7 @@ class TestRestoreCategory:
         authenticated_user: AuthenticatedUser,
     ):
         response = await client.post(
-            f"{API_CATEGORIES}/999/restore", headers=authenticated_user["headers"]
+            f"{API_CATEGORIES}/{UNKNOWN_CATEGORY_ID}/restore", headers=authenticated_user["headers"]
         )
 
         assert response.status_code == status.HTTP_404_NOT_FOUND
@@ -971,3 +1547,49 @@ class TestRestoreCategory:
         assert response.status_code == status.HTTP_401_UNAUTHORIZED
 
         assert "detail" in response.json()
+
+
+class TestUpdateCategoryConcurrency:
+    @pytest.fixture
+    def headers(self, independent_login_tokens: dict[str, str]) -> dict[str, str]:
+        return {"Authorization": f"Bearer {independent_login_tokens['access_token']}"}
+
+    async def test_update_category_concurrent_moves_sharing_category_conflicts(
+        self,
+        independent_client: AsyncClient,
+        independent_session_factory: async_sessionmaker[AsyncSession],
+        headers: dict[str, str],
+        mocker: MockerFixture,
+    ):
+        """X goes under Y while Y goes under Z: both pass the checks alone, together they give
+        three levels. Y is the shared category, so the second request waits for the first."""
+        x_category, y_category, z_category = [
+            await create_category(independent_client, category_payload(name), headers)
+            for name in RACE_CATEGORY_NAMES
+        ]
+        gate = FirstCallGate()
+        mocker.patch.object(
+            CategoryRepository,
+            "has_children",
+            autospec=True,
+            side_effect=gate.wrap(CategoryRepository.has_children),
+        )
+
+        first_response, second_response = await run_second_behind_first(
+            independent_client.put(
+                f"{API_CATEGORIES}/{x_category['id']}",
+                json=category_payload(x_category["name"], parent_id=y_category["id"]),
+                headers=headers,
+            ),
+            independent_client.put(
+                f"{API_CATEGORIES}/{y_category['id']}",
+                json=category_payload(y_category["name"], parent_id=z_category["id"]),
+                headers=headers,
+            ),
+            gate=gate,
+            session_factory=independent_session_factory,
+        )
+
+        assert first_response.status_code == status.HTTP_200_OK
+        assert second_response.status_code == status.HTTP_409_CONFLICT
+        assert_field_error(second_response, ErrorCode.NESTING_TOO_DEEP, ["body", "parent_id"])

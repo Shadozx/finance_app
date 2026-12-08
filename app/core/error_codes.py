@@ -7,6 +7,7 @@ class ErrorCode(StrEnum):
     ALREADY_EXISTS = "already_exists"
     ARCHIVED = "archived"
     TYPE_MISMATCH = "type_mismatch"
+    NESTING_TOO_DEEP = "nesting_too_deep"
     INACTIVE = "inactive"
     ALREADY_IN_STATE = "already_in_state"
     PARTIAL_UPDATE_NOT_ALLOWED = "partial_update_not_allowed"

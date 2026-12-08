@@ -1,9 +1,9 @@
 from datetime import UTC, datetime
 
-from sqlalchemy import select
+from sqlalchemy import exists, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models import USABLE_CATEGORY_TYPES, Category, TransactionType
+from app.models import USABLE_CATEGORY_TYPES, Budget, Category, CategoryType, TransactionType
 from app.schemas import CategoryStatus
 
 
@@ -23,6 +23,51 @@ class CategoryRepository:
         result = await self.session.execute(select(Category).where(Category.id.in_(category_ids)))
 
         return list(result.scalars().all())
+
+    async def get_by_ids_for_update(self, category_ids: set[int], user_id: int) -> list[Category]:
+        """Lock the user's categories among the ids, in id order.
+
+        One ordered statement keeps two callers locking overlapping sets from deadlocking. Other
+        users' rows are neither locked nor returned, so they look like missing ones.
+        populate_existing makes a category already loaded in the session take the values the lock
+        has just waited for, not the ones it was loaded with.
+        """
+        if not category_ids:
+            return []
+
+        result = await self.session.execute(
+            select(Category)
+            .where(Category.id.in_(category_ids), Category.user_id == user_id)
+            .order_by(Category.id)
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
+
+        return list(result.scalars().all())
+
+    async def has_children(self, category_id: int) -> bool:
+        return (
+            await self.session.execute(select(exists().where(Category.parent_id == category_id)))
+        ).scalar_one()
+
+    async def has_budgets(self, category_id: int) -> bool:
+        """Whether a budget sits on the category or on any of its children."""
+        category_ids = select(Category.id).where(
+            or_(Category.id == category_id, Category.parent_id == category_id)
+        )
+
+        return (
+            await self.session.execute(select(exists().where(Budget.category_id.in_(category_ids))))
+        ).scalar_one()
+
+    async def set_children_type(self, parent_id: int, category_type: CategoryType) -> None:
+        """Give every child, archived ones too, the type of its parent."""
+        await self.session.execute(
+            update(Category)
+            .where(Category.parent_id == parent_id)
+            .values(type=category_type)
+            .execution_options(synchronize_session="fetch")
+        )
 
     async def get_by_user(
         self,
