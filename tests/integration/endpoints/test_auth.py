@@ -271,6 +271,17 @@ class TestRegister:
         assert response.status_code == status.HTTP_409_CONFLICT
         assert_field_error(response, ErrorCode.ALREADY_EXISTS, ["body", "email"])
 
+    async def test_register_duplicate_username_other_case_conflicts(self, client: AsyncClient):
+        payload = register_payload()
+        duplicate = register_payload(email=OTHER_EMAIL, username=payload["username"].upper())
+
+        await client.post(API_AUTH_REGISTER_URL, json=payload)
+
+        response = await client.post(API_AUTH_REGISTER_URL, json=duplicate)
+
+        assert response.status_code == status.HTTP_409_CONFLICT
+        assert_field_error(response, ErrorCode.ALREADY_EXISTS, ["body", "username"])
+
     async def test_register_password_with_invalid_characters_rejected(self, client: AsyncClient):
         payload = register_payload(password=INVALID_CHARACTERS_PASSWORD)
 

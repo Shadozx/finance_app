@@ -9,6 +9,7 @@ import pytest
 from alembic.config import Config
 from sessionwarden import SessionRevocationReason
 from sqlalchemy import Connection, inspect, make_url, text
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
 from testcontainers.postgres import PostgresContainer
 
@@ -35,6 +36,13 @@ REFRESH_TOKEN_HASH_REVISION = "f90bd8d1e5b1"
 SESSION_REVOCATION_REVISION = "8ba7b4d10ebb"
 REFRESH_GENERATION_REVISION = "e15e6b228c4b"
 PASSWORD_VERSION_REVISION = "e6dbc97b18b9"
+USERNAME_CASE_REVISION = "3a435a909cd2"
+
+USERNAME = "TestUser"
+USERNAME_OTHER_CASE = USERNAME.lower()
+OTHER_USER_EMAIL = "other_user@test.com"
+OLD_USERNAME_CONSTRAINT = "users_username_key"
+USERNAME_INDEX = "uq_users_username_lower"
 
 # Every user_sessions column that exists before the refresh generation is added
 USER_SESSION_COLUMNS_BEFORE_REFRESH_GENERATION = (
@@ -102,6 +110,16 @@ async def insert(engine: AsyncEngine, statement: str, **parameters):
         result = await connection.execute(text(statement), parameters)
 
         return result.scalar_one() if result.returns_rows else None
+
+
+async def constraint_exists(engine: AsyncEngine, name: str) -> bool:
+    async with engine.connect() as connection:
+        result = await connection.execute(
+            text("SELECT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = :name)"),
+            {"name": name},
+        )
+
+        return result.scalar_one()
 
 
 async def fetch_row(engine: AsyncEngine, statement: str):
@@ -220,6 +238,21 @@ class TestDataMigrations:
             username=email.split("@")[0],
             email=email,
             hashed_password="hashed_password",
+        )
+
+    async def insert_user_named(
+        self, engine: AsyncEngine, username: str, email: str | None = None
+    ) -> int:
+        return await insert(
+            engine,
+            "INSERT INTO users (username, email, hashed_password, created_at,"
+            " password_changed_at, password_version)"
+            " VALUES (:username, :email, :hashed_password, now(), now(), :password_version)"
+            " RETURNING id",
+            username=username,
+            email=email or f"{username}@test.com",
+            hashed_password="hashed_password",
+            password_version=INITIAL_PASSWORD_VERSION,
         )
 
     async def insert_category(self, engine: AsyncEngine, user_id: int) -> int:
@@ -854,3 +887,75 @@ class TestDataMigrations:
 
         assert repeated_result.ids == expected_ids
         assert repeated_result.types == expected_types
+
+    async def test_username_case_upgrade_case_insensitive_duplicate_raises_integrity_error(
+        self,
+        migrations_engine: AsyncEngine,
+        alembic_config: Config,
+    ):
+        await upgrade(migrations_engine, alembic_config, before(USERNAME_CASE_REVISION))
+        await self.insert_user_named(migrations_engine, USERNAME)
+        await self.insert_user_named(migrations_engine, USERNAME_OTHER_CASE)
+
+        with pytest.raises(IntegrityError, match=USERNAME_INDEX):
+            await upgrade(migrations_engine, alembic_config, USERNAME_CASE_REVISION)
+
+        assert await constraint_exists(migrations_engine, OLD_USERNAME_CONSTRAINT)
+
+    async def test_username_case_upgrade_keeps_existing_usernames(
+        self,
+        migrations_engine: AsyncEngine,
+        alembic_config: Config,
+    ):
+        await upgrade(migrations_engine, alembic_config, before(USERNAME_CASE_REVISION))
+        await self.insert_user_named(migrations_engine, USERNAME)
+
+        await upgrade(migrations_engine, alembic_config, USERNAME_CASE_REVISION)
+
+        row = await fetch_row(migrations_engine, "SELECT username FROM users")
+        assert row.username == USERNAME
+
+    async def test_username_case_downgrade_exact_duplicate_raises_integrity_error(
+        self,
+        migrations_engine: AsyncEngine,
+        alembic_config: Config,
+    ):
+        await upgrade(migrations_engine, alembic_config, USERNAME_CASE_REVISION)
+        await downgrade(migrations_engine, alembic_config, before(USERNAME_CASE_REVISION))
+        await self.insert_user_named(migrations_engine, USERNAME_OTHER_CASE)
+
+        with pytest.raises(IntegrityError, match=OLD_USERNAME_CONSTRAINT):
+            await self.insert_user_named(
+                migrations_engine, USERNAME_OTHER_CASE, email=OTHER_USER_EMAIL
+            )
+
+    async def test_username_case_downgrade_case_insensitive_duplicate_allowed(
+        self,
+        migrations_engine: AsyncEngine,
+        alembic_config: Config,
+    ):
+        expected_usernames = [USERNAME, USERNAME_OTHER_CASE]
+        await upgrade(migrations_engine, alembic_config, USERNAME_CASE_REVISION)
+        await downgrade(migrations_engine, alembic_config, before(USERNAME_CASE_REVISION))
+
+        await self.insert_user_named(migrations_engine, USERNAME)
+        await self.insert_user_named(migrations_engine, USERNAME_OTHER_CASE)
+
+        row = await fetch_row(
+            migrations_engine,
+            "SELECT array_agg(username) AS usernames FROM users",
+        )
+        assert sorted(row.usernames) == sorted(expected_usernames)
+
+    async def test_username_case_downgrade_keeps_existing_usernames(
+        self,
+        migrations_engine: AsyncEngine,
+        alembic_config: Config,
+    ):
+        await upgrade(migrations_engine, alembic_config, USERNAME_CASE_REVISION)
+        await self.insert_user_named(migrations_engine, USERNAME)
+
+        await downgrade(migrations_engine, alembic_config, before(USERNAME_CASE_REVISION))
+
+        row = await fetch_row(migrations_engine, "SELECT username FROM users")
+        assert row.username == USERNAME

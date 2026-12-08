@@ -43,6 +43,18 @@ class TestAdd:
         with pytest.raises(IntegrityError):
             await user_repository.add(duplicate_user)
 
+    async def test_add_duplicate_username_other_case_raises_integrity_error(
+        self, user_repository: UserRepository, user: User
+    ):
+        duplicate_user = User(
+            email="testotherusernamecase@test.com",
+            username=user.username.upper(),
+            hashed_password="hashed_password",
+        )
+
+        with pytest.raises(IntegrityError):
+            await user_repository.add(duplicate_user)
+
 
 class TestGetById:
     async def test_get_by_id_returns_user(self, user_repository: UserRepository, user: User):
@@ -61,6 +73,14 @@ class TestGetById:
 class TestGetByUsername:
     async def test_get_by_username_returns_user(self, user_repository: UserRepository, user: User):
         found_user = await user_repository.get_by_username(user.username)
+
+        assert found_user.id == user.id
+        assert found_user.username == user.username
+
+    async def test_get_by_username_other_case_returns_user(
+        self, user_repository: UserRepository, user: User
+    ):
+        found_user = await user_repository.get_by_username(user.username.upper())
 
         assert found_user.id == user.id
         assert found_user.username == user.username
