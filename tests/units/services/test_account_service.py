@@ -850,7 +850,6 @@ class TestRestoreAccount:
         existing_account.archived_at = datetime.now(UTC)
 
         account_repo_mock.get_by_id.return_value = existing_account
-        account_repo_mock.get_by_user_and_name.return_value = existing_account
         transaction_repo_mock.get_balance.return_value = Decimal("0")
 
         result = await account_service.restore_account(
@@ -915,37 +914,6 @@ class TestRestoreAccount:
         account_repo_mock.get_by_id.return_value = existing_account
 
         with pytest.raises(NotAllowedActionException, match="Account is not archived"):
-            await account_service.restore_account(
-                existing_account.id,
-                existing_account.user_id,
-            )
-
-        account_repo_mock.restore.assert_not_called()
-
-    async def test_restore_account_duplicate_active_name(
-        self,
-        account_service: AccountService,
-        account_repo_mock: AccountRepository,
-        existing_account: Account,
-        existing_currency: Currency,
-    ):
-        existing_account.archived_at = datetime.now(UTC)
-
-        active_duplicate = make_account(
-            id=existing_account.id + 1,
-            name=existing_account.name,
-            currency_code=existing_currency.code,
-            user_id=existing_account.user_id,
-            created_at=datetime.now(UTC),
-            archived_at=None,
-        )
-
-        account_repo_mock.get_by_id.return_value = existing_account
-        account_repo_mock.get_by_user_and_name.return_value = active_duplicate
-
-        with pytest.raises(
-            ValueExistsException, match="Active account with this name already exists"
-        ):
             await account_service.restore_account(
                 existing_account.id,
                 existing_account.user_id,

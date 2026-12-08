@@ -266,14 +266,6 @@ class AccountService:
                 "Account is not archived", code=ErrorCode.ALREADY_IN_STATE
             )
 
-        duplicate = await self.account_repository.get_by_user_and_name(
-            user_id,
-            existing_account.name,
-        )
-
-        if duplicate and duplicate.id != account_id and duplicate.archived_at is None:
-            raise ValueExistsException("Active account with this name already exists")
-
         await self.account_repository.restore(existing_account)
 
         await self.unit_of_work.commit()
