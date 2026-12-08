@@ -11,6 +11,7 @@ from app.schemas.validators import MAX_SPLITS
 from tests.integration.endpoints.helpers import (
     MAX_AMOUNT_VALUE,
     OVER_MAX_AMOUNT_VALUE,
+    UNKNOWN_ID,
     archive_category,
     assert_field_error,
     assert_validation_error,
@@ -648,7 +649,7 @@ class TestCreateTransactionTemplate:
     ):
         payload = transaction_template_payload(
             currency_code=active_currency["code"],
-            category_id=999,
+            category_id=UNKNOWN_ID,
         )
 
         response = await client.post(
@@ -1254,7 +1255,7 @@ class TestGetTransactionTemplateById:
         authenticated_user: AuthenticatedUser,
     ):
         response = await client.get(
-            f"{API_TRANSACTION_TEMPLATES}/999",
+            f"{API_TRANSACTION_TEMPLATES}/{UNKNOWN_ID}",
             headers=authenticated_user["headers"],
         )
 
@@ -1289,7 +1290,7 @@ class TestGetTransactionTemplateById:
         foreign = await client.get(
             f"{API_TRANSACTION_TEMPLATES}/{created_transaction_template['id']}", headers=headers
         )
-        missing = await client.get(f"{API_TRANSACTION_TEMPLATES}/999", headers=headers)
+        missing = await client.get(f"{API_TRANSACTION_TEMPLATES}/{UNKNOWN_ID}", headers=headers)
 
         assert foreign.status_code == status.HTTP_404_NOT_FOUND
         assert foreign.status_code == missing.status_code
@@ -1577,7 +1578,7 @@ class TestUpdateTransactionTemplate:
         )
 
         response = await client.put(
-            f"{API_TRANSACTION_TEMPLATES}/999",
+            f"{API_TRANSACTION_TEMPLATES}/{UNKNOWN_ID}",
             json=payload,
             headers=authenticated_user["headers"],
         )
@@ -1734,7 +1735,7 @@ class TestUpdateTransactionTemplate:
             json=transaction_template_payload(
                 name="Updated template",
                 currency_code=active_currency["code"],
-                category_id=999,
+                category_id=UNKNOWN_ID,
             ),
             headers=authenticated_user["headers"],
         )
@@ -2164,7 +2165,7 @@ class TestDeleteTransactionTemplate:
         authenticated_user: AuthenticatedUser,
     ):
         response = await client.delete(
-            f"{API_TRANSACTION_TEMPLATES}/999",
+            f"{API_TRANSACTION_TEMPLATES}/{UNKNOWN_ID}",
             headers=authenticated_user["headers"],
         )
 

@@ -12,6 +12,7 @@ from app.schemas.validators import MAX_DATE_RANGE_DAYS, MAX_SPLITS
 from tests.integration.endpoints.helpers import (
     MAX_AMOUNT_VALUE,
     OVER_MAX_AMOUNT_VALUE,
+    UNKNOWN_ID,
     account_payload,
     archive_category,
     assert_field_error,
@@ -579,7 +580,9 @@ class TestCreateTransaction:
         active_currency: CurrencyData,
     ):
         payload = transaction_payload(
-            currency_code=active_currency["code"], category_id=999, account_id=created_account["id"]
+            currency_code=active_currency["code"],
+            category_id=UNKNOWN_ID,
+            account_id=created_account["id"],
         )
 
         response = await client.post(
@@ -687,7 +690,7 @@ class TestCreateTransaction:
     ):
         payload = transaction_payload(
             currency_code=active_currency["code"],
-            account_id=999,
+            account_id=UNKNOWN_ID,
         )
 
         response = await client.post(
@@ -1326,7 +1329,7 @@ class TestCreateTransaction:
             account_id=created_account["id"],
             splits=[
                 split_payload(created_category["id"], "800.00"),
-                split_payload(999, "200.00"),
+                split_payload(UNKNOWN_ID, "200.00"),
             ],
         )
 
@@ -2586,7 +2589,7 @@ class TestGetTransactionById:
         authenticated_user: AuthenticatedUser,
     ):
         response = await client.get(
-            f"{API_TRANSACTIONS}/999",
+            f"{API_TRANSACTIONS}/{UNKNOWN_ID}",
             headers=authenticated_user["headers"],
         )
 
@@ -2648,7 +2651,7 @@ class TestGetTransactionById:
         foreign = await client.get(
             f"{API_TRANSACTIONS}/{created_transaction['id']}", headers=headers
         )
-        missing = await client.get(f"{API_TRANSACTIONS}/999", headers=headers)
+        missing = await client.get(f"{API_TRANSACTIONS}/{UNKNOWN_ID}", headers=headers)
 
         assert foreign.status_code == status.HTTP_404_NOT_FOUND
         assert foreign.status_code == missing.status_code
@@ -3158,7 +3161,7 @@ class TestUpdateTransaction:
         )
 
         response = await client.put(
-            f"{API_TRANSACTIONS}/999",
+            f"{API_TRANSACTIONS}/{UNKNOWN_ID}",
             json=payload,
             headers=authenticated_user["headers"],
         )
@@ -3250,7 +3253,7 @@ class TestUpdateTransaction:
     ):
         payload = transaction_payload(
             currency_code=active_currency["code"],
-            category_id=999,
+            category_id=UNKNOWN_ID,
             account_id=created_transaction["account_id"],
         )
 
@@ -3881,7 +3884,7 @@ class TestDeleteTransaction:
         authenticated_user: AuthenticatedUser,
     ):
         response = await client.delete(
-            f"{API_TRANSACTIONS}/999",
+            f"{API_TRANSACTIONS}/{UNKNOWN_ID}",
             headers=authenticated_user["headers"],
         )
 

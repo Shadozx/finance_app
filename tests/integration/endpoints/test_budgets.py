@@ -10,6 +10,7 @@ from app.schemas.pagination import MAX_PAGE_OFFSET
 from tests.integration.endpoints.helpers import (
     MAX_AMOUNT_VALUE,
     OVER_MAX_AMOUNT_VALUE,
+    UNKNOWN_ID,
     archive_category,
     assert_field_error,
     assert_validation_error,
@@ -793,7 +794,9 @@ class TestGetBudgetById:
         client: AsyncClient,
         authenticated_user: AuthenticatedUser,
     ):
-        response = await client.get(f"{API_BUDGETS}/999", headers=authenticated_user["headers"])
+        response = await client.get(
+            f"{API_BUDGETS}/{UNKNOWN_ID}", headers=authenticated_user["headers"]
+        )
         assert response.status_code == status.HTTP_404_NOT_FOUND
 
     async def test_get_budget_other_user_not_found(
@@ -817,7 +820,7 @@ class TestGetBudgetById:
         headers = other_authenticated_user["headers"]
 
         foreign = await client.get(f"{API_BUDGETS}/{created_budget['id']}", headers=headers)
-        missing = await client.get(f"{API_BUDGETS}/999", headers=headers)
+        missing = await client.get(f"{API_BUDGETS}/{UNKNOWN_ID}", headers=headers)
 
         assert foreign.status_code == status.HTTP_404_NOT_FOUND
         assert foreign.status_code == missing.status_code
@@ -860,7 +863,7 @@ class TestGetBudgetStatus:
         authenticated_user: AuthenticatedUser,
     ):
         response = await client.get(
-            f"{API_BUDGETS}/999/status", headers=authenticated_user["headers"]
+            f"{API_BUDGETS}/{UNKNOWN_ID}/status", headers=authenticated_user["headers"]
         )
         assert response.status_code == status.HTTP_404_NOT_FOUND
 
@@ -981,7 +984,7 @@ class TestUpdateBudget:
             category_id=created_category["id"],
         )
         response = await client.put(
-            f"{API_BUDGETS}/999", json=payload, headers=authenticated_user["headers"]
+            f"{API_BUDGETS}/{UNKNOWN_ID}", json=payload, headers=authenticated_user["headers"]
         )
         assert response.status_code == status.HTTP_404_NOT_FOUND
 
@@ -1075,7 +1078,9 @@ class TestDeleteBudget:
         client: AsyncClient,
         authenticated_user: AuthenticatedUser,
     ):
-        response = await client.delete(f"{API_BUDGETS}/999", headers=authenticated_user["headers"])
+        response = await client.delete(
+            f"{API_BUDGETS}/{UNKNOWN_ID}", headers=authenticated_user["headers"]
+        )
         assert response.status_code == status.HTTP_404_NOT_FOUND
 
     async def test_delete_budget_other_user_not_found(

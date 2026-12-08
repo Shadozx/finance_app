@@ -10,6 +10,7 @@ from app.models import Currency
 from tests.integration.endpoints.helpers import (
     MAX_AMOUNT_VALUE,
     OVER_MAX_AMOUNT_VALUE,
+    UNKNOWN_ID,
     account_payload,
     assert_field_error,
     assert_validation_error,
@@ -265,7 +266,7 @@ class TestCreateTransfer:
     ):
         payload = transfer_payload(
             from_account_id=created_account["id"],
-            to_account_id=999,
+            to_account_id=UNKNOWN_ID,
         )
 
         response = await client.post(

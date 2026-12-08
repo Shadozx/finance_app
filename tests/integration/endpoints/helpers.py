@@ -50,6 +50,11 @@ OVER_MAX_AMOUNT_VALUE = str(MAX_AMOUNT + CENT)
 MIN_BALANCE_VALUE = str(-MAX_AMOUNT)
 UNDER_MIN_BALANCE_VALUE = str(-MAX_AMOUNT - CENT)
 
+# The id of a record that does not exist. Sequences are not rolled back with a test, so a
+# small number such as 999 is reached during a run and can belong to a record the test has
+# just created. The int4 maximum is never reached and still fits every id column.
+UNKNOWN_ID = 2_147_483_647
+
 # Passes every strength rule, so only the length can reject it
 OVER_MAX_PASSWORD = ("a1" * MAX_PASSWORD_LENGTH)[: MAX_PASSWORD_LENGTH + 1]
 # Long enough for the schema; the control character is what a new password may not hold

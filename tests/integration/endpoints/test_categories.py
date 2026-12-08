@@ -12,6 +12,7 @@ from app.schemas.validators import MAX_NAME_LENGTH
 from app.services.category_service import CATEGORY_OWN_PARENT_MESSAGE
 from app.services.default_categories import DEFAULT_CATEGORIES
 from tests.integration.endpoints.helpers import (
+    UNKNOWN_ID,
     FirstCallGate,
     archive_category,
     assert_field_error,
@@ -27,8 +28,6 @@ API_AUTH_REGISTER = "/api/v1/auth/register"
 API_AUTH_LOGIN = "/api/v1/auth/login"
 API_BUDGETS = "/api/v1/budgets"
 
-# Above any id the sequences reach in a run: 999 can belong to a default category by then
-UNKNOWN_CATEGORY_ID = 2_147_483_647
 PARENT_NAME = "Parent"
 CHILD_NAME = "Child"
 OTHER_PARENT_NAME = "Other parent"
@@ -304,7 +303,7 @@ class TestCreateCategory:
     ):
         response = await client.post(
             API_CATEGORIES,
-            json=category_payload(parent_id=UNKNOWN_CATEGORY_ID),
+            json=category_payload(parent_id=UNKNOWN_ID),
             headers=authenticated_user["headers"],
         )
 
@@ -952,9 +951,7 @@ class TestUpdateCategory:
         foreign = await client.put(
             f"{API_CATEGORIES}/{created_category['id']}", json=payload, headers=headers
         )
-        missing = await client.put(
-            f"{API_CATEGORIES}/{UNKNOWN_CATEGORY_ID}", json=payload, headers=headers
-        )
+        missing = await client.put(f"{API_CATEGORIES}/{UNKNOWN_ID}", json=payload, headers=headers)
 
         assert foreign.status_code == status.HTTP_404_NOT_FOUND
         assert foreign.status_code == missing.status_code
@@ -968,7 +965,7 @@ class TestUpdateCategory:
         payload = category_payload("Salary")
 
         response = await client.put(
-            f"{API_CATEGORIES}/{UNKNOWN_CATEGORY_ID}",
+            f"{API_CATEGORIES}/{UNKNOWN_ID}",
             json=payload,
             headers=authenticated_user["headers"],
         )
@@ -1073,7 +1070,7 @@ class TestUpdateCategory:
     ):
         response = await client.put(
             f"{API_CATEGORIES}/{created_category['id']}",
-            json=category_payload(created_category["name"], parent_id=UNKNOWN_CATEGORY_ID),
+            json=category_payload(created_category["name"], parent_id=UNKNOWN_ID),
             headers=authenticated_user["headers"],
         )
 
@@ -1386,7 +1383,7 @@ class TestArchiveCategory:
         authenticated_user: AuthenticatedUser,
     ):
         response = await client.delete(
-            f"{API_CATEGORIES}/{UNKNOWN_CATEGORY_ID}", headers=authenticated_user["headers"]
+            f"{API_CATEGORIES}/{UNKNOWN_ID}", headers=authenticated_user["headers"]
         )
 
         assert response.status_code == status.HTTP_404_NOT_FOUND
@@ -1497,7 +1494,7 @@ class TestRestoreCategory:
         authenticated_user: AuthenticatedUser,
     ):
         response = await client.post(
-            f"{API_CATEGORIES}/{UNKNOWN_CATEGORY_ID}/restore", headers=authenticated_user["headers"]
+            f"{API_CATEGORIES}/{UNKNOWN_ID}/restore", headers=authenticated_user["headers"]
         )
 
         assert response.status_code == status.HTTP_404_NOT_FOUND

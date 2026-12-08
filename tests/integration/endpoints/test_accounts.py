@@ -9,6 +9,7 @@ from tests.integration.endpoints.helpers import (
     MIN_BALANCE_VALUE,
     OVER_MAX_AMOUNT_VALUE,
     UNDER_MIN_BALANCE_VALUE,
+    UNKNOWN_ID,
     account_payload,
     assert_field_error,
     assert_no_field_errors,
@@ -788,7 +789,7 @@ class TestGetAccountById:
         authenticated_user: AuthenticatedUser,
     ):
         response = await client.get(
-            f"{API_ACCOUNTS}/999",
+            f"{API_ACCOUNTS}/{UNKNOWN_ID}",
             headers=authenticated_user["headers"],
         )
 
@@ -818,7 +819,7 @@ class TestGetAccountById:
         headers = other_authenticated_user["headers"]
 
         foreign = await client.get(f"{API_ACCOUNTS}/{created_account['id']}", headers=headers)
-        missing = await client.get(f"{API_ACCOUNTS}/999", headers=headers)
+        missing = await client.get(f"{API_ACCOUNTS}/{UNKNOWN_ID}", headers=headers)
 
         assert foreign.status_code == status.HTTP_404_NOT_FOUND
         assert foreign.status_code == missing.status_code
@@ -985,7 +986,7 @@ class TestUpdateAccount:
         authenticated_user: AuthenticatedUser,
     ):
         response = await client.put(
-            f"{API_ACCOUNTS}/999",
+            f"{API_ACCOUNTS}/{UNKNOWN_ID}",
             json={"name": "Renamed Account"},
             headers=authenticated_user["headers"],
         )
@@ -1117,7 +1118,7 @@ class TestArchiveAccount:
         authenticated_user: AuthenticatedUser,
     ):
         response = await client.delete(
-            f"{API_ACCOUNTS}/999",
+            f"{API_ACCOUNTS}/{UNKNOWN_ID}",
             headers=authenticated_user["headers"],
         )
 
@@ -1212,7 +1213,7 @@ class TestRestoreAccount:
         authenticated_user: AuthenticatedUser,
     ):
         response = await client.post(
-            f"{API_ACCOUNTS}/999/restore",
+            f"{API_ACCOUNTS}/{UNKNOWN_ID}/restore",
             headers=authenticated_user["headers"],
         )
 
@@ -1471,7 +1472,7 @@ class TestReconcileAccount:
         authenticated_user: AuthenticatedUser,
     ):
         response = await client.post(
-            f"{API_ACCOUNTS}/999/reconcile",
+            f"{API_ACCOUNTS}/{UNKNOWN_ID}/reconcile",
             json={"actual_balance": "500.00"},
             headers=authenticated_user["headers"],
         )
