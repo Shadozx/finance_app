@@ -43,7 +43,7 @@ class CategoryService:
 
         if data.parent_id is not None:
             # Held until the commit: the parent cannot be moved under another category, or have
-            # its type changed, while the child is being added to it.
+            # its type changed, while the subcategory is being added to it.
             await self.category_repository.get_by_ids_for_update({data.parent_id}, user_id)
 
             await self._validate_parent(
@@ -107,7 +107,7 @@ class CategoryService:
 
         # One statement, ids in order: two requests that share a category, in whatever role,
         # queue up instead of both passing the checks below. The category is locked even
-        # without a parent, because a child being added to it locks it as that child's parent.
+        # without a parent, because adding a subcategory to it locks it as the parent.
         locked_ids = {category_id} if data.parent_id is None else {category_id, data.parent_id}
         locked_categories = {
             category.id: category
@@ -132,9 +132,9 @@ class CategoryService:
         if duplicate and duplicate.id != category_id:
             raise ValueExistsException("Category with this name exists", loc=("name",))
 
-        # Only after the lock: a child added a moment ago has committed by now, and none can
+        # Only after the lock: a subcategory added a moment ago has committed by now, and none can
         # appear until this request commits
-        has_children = await self.category_repository.has_children(category_id)
+        has_subcategories = await self.category_repository.has_subcategories(category_id)
 
         if data.parent_id is not None:
             await self._validate_parent(
@@ -144,7 +144,7 @@ class CategoryService:
                 allow_archived_parent=data.parent_id == existing_category.parent_id,
             )
 
-            if has_children:
+            if has_subcategories:
                 raise NotAllowedActionException(
                     CATEGORY_NESTING_TOO_DEEP_MESSAGE,
                     code=ErrorCode.NESTING_TOO_DEEP,
@@ -166,8 +166,8 @@ class CategoryService:
         existing_category.type = data.type
         existing_category.parent_id = data.parent_id
 
-        if type_changed and has_children:
-            await self.category_repository.set_children_type(category_id, data.type)
+        if type_changed and has_subcategories:
+            await self.category_repository.set_subcategories_type(category_id, data.type)
 
         updated_category = await self.category_repository.update(existing_category)
 
@@ -185,7 +185,7 @@ class CategoryService:
         *,
         allow_archived_parent: bool,
     ) -> None:
-        """Checks that hold for a new parent, whether the child is new or moved.
+        """Checks that hold for a new parent, whether the subcategory is new or moved.
 
         Types are compared for equality, not through USABLE_CATEGORY_TYPES: that table is about
         the direction of a transaction, not about a hierarchy. The caller has locked the parent.
@@ -214,15 +214,17 @@ class CategoryService:
                 loc=("parent_id",),
             )
 
-    async def _lock_family(self, category_id: int, user_id: int) -> Category:
-        """Lock the category with its children and return the category.
+    async def _lock_with_subcategories(self, category_id: int, user_id: int) -> Category:
+        """Lock the category with its subcategories and return the category.
 
         The locks are held until the commit and are taken in id order, the same order
-        update_category uses, so the two cannot deadlock over a parent and its child.
+        update_category uses, so the two cannot deadlock over a parent and its subcategory.
         """
-        family = await self.category_repository.get_family_for_update(category_id, user_id)
+        locked_categories = await self.category_repository.get_with_subcategories_for_update(
+            category_id, user_id
+        )
         existing_category = next(
-            (category for category in family if category.id == category_id), None
+            (category for category in locked_categories if category.id == category_id), None
         )
 
         if existing_category is None:
@@ -238,7 +240,7 @@ class CategoryService:
         return existing_category
 
     async def archive_category(self, category_id: int, user_id: int) -> None:
-        existing_category = await self._lock_family(category_id, user_id)
+        existing_category = await self._lock_with_subcategories(category_id, user_id)
 
         if existing_category.archived_at:
             raise NotAllowedActionException("Category is archived", code=ErrorCode.ALREADY_IN_STATE)
@@ -246,16 +248,16 @@ class CategoryService:
         archived_at = datetime.now(UTC)
 
         await self.category_repository.archive(existing_category, archived_at)
-        # A separate statement after the lock: a child added while the lock was awaited has
+        # A separate statement after the lock: a subcategory added while the lock was awaited has
         # committed by now and is archived too
-        await self.category_repository.archive_active_children(category_id, archived_at)
+        await self.category_repository.archive_active_subcategories(category_id, archived_at)
 
         await self.unit_of_work.commit()
 
         logger.info("category_archive_success", user_id=user_id, category_id=existing_category.id)
 
     async def restore_category(self, category_id: int, user_id: int) -> CategoryResponse:
-        existing_category = await self._lock_family(category_id, user_id)
+        existing_category = await self._lock_with_subcategories(category_id, user_id)
 
         if not existing_category.archived_at:
             raise NotAllowedActionException(
@@ -263,8 +265,8 @@ class CategoryService:
             )
 
         if existing_category.parent_id is not None:
-            # Read without a lock: archiving the parent waits for this child's row and then
-            # archives the restored child together with the parent
+            # Read without a lock: archiving the parent waits for this subcategory's row and then
+            # archives the restored subcategory together with the parent
             parent = await self.category_repository.get_by_id(existing_category.parent_id)
 
             assert parent is not None
@@ -275,10 +277,10 @@ class CategoryService:
                 )
 
         else:
-            # Archiving a parent gives it and its active children one shared time, so equality
-            # picks exactly the children archived with it; ones archived earlier stay archived.
+            # Archiving a parent gives it and its active subcategories one shared time, so equality
+            # picks exactly the subcategories archived with it; ones archived earlier stay archived.
             # Runs before restore, which clears the parent's time.
-            await self.category_repository.restore_children_archived_at(
+            await self.category_repository.restore_subcategories_archived_at(
                 category_id, existing_category.archived_at
             )
 

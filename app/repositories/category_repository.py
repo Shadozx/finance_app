@@ -45,11 +45,13 @@ class CategoryRepository:
 
         return list(result.scalars().all())
 
-    async def get_family_for_update(self, category_id: int, user_id: int) -> list[Category]:
-        """Lock the user's category and all its children, archived ones too, in id order.
+    async def get_with_subcategories_for_update(
+        self, category_id: int, user_id: int
+    ) -> list[Category]:
+        """Lock the user's category and all its subcategories, archived ones too, in id order.
 
         One ordered statement takes the locks in the same order as get_by_ids_for_update, so
-        archiving a parent cannot deadlock with a request that locks one of its children
+        archiving a parent cannot deadlock with a request that locks one of its subcategories
         together with the parent. Other users' rows are neither locked nor returned.
         populate_existing makes a category already loaded in the session take the values the
         lock has just waited for.
@@ -67,13 +69,13 @@ class CategoryRepository:
 
         return list(result.scalars().all())
 
-    async def has_children(self, category_id: int) -> bool:
+    async def has_subcategories(self, category_id: int) -> bool:
         return (
             await self.session.execute(select(exists().where(Category.parent_id == category_id)))
         ).scalar_one()
 
     async def has_budgets(self, category_id: int) -> bool:
-        """Whether a budget sits on the category or on any of its children."""
+        """Whether a budget sits on the category or on any of its subcategories."""
         category_ids = select(Category.id).where(
             or_(Category.id == category_id, Category.parent_id == category_id)
         )
@@ -82,8 +84,8 @@ class CategoryRepository:
             await self.session.execute(select(exists().where(Budget.category_id.in_(category_ids))))
         ).scalar_one()
 
-    async def set_children_type(self, parent_id: int, category_type: CategoryType) -> None:
-        """Give every child, archived ones too, the type of its parent."""
+    async def set_subcategories_type(self, parent_id: int, category_type: CategoryType) -> None:
+        """Give every subcategory, archived ones too, the type of its parent."""
         await self.session.execute(
             update(Category)
             .where(Category.parent_id == parent_id)
@@ -147,8 +149,8 @@ class CategoryRepository:
 
         await self.session.flush()
 
-    async def archive_active_children(self, parent_id: int, archived_at: datetime) -> None:
-        """Archive the active children with the given time; archived ones keep their own."""
+    async def archive_active_subcategories(self, parent_id: int, archived_at: datetime) -> None:
+        """Archive the active subcategories with the given time; archived ones keep their own."""
         await self.session.execute(
             update(Category)
             .where(Category.parent_id == parent_id, Category.archived_at.is_(None))
@@ -156,8 +158,10 @@ class CategoryRepository:
             .execution_options(synchronize_session="fetch")
         )
 
-    async def restore_children_archived_at(self, parent_id: int, archived_at: datetime) -> None:
-        """Restore the children archived at exactly the given time, i.e. with their parent."""
+    async def restore_subcategories_archived_at(
+        self, parent_id: int, archived_at: datetime
+    ) -> None:
+        """Restore the subcategories archived at exactly the given time, i.e. with their parent."""
         await self.session.execute(
             update(Category)
             .where(Category.parent_id == parent_id, Category.archived_at == archived_at)

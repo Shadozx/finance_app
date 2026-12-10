@@ -36,9 +36,9 @@ class Category(Base, TimestampMixin):
     archived_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
     # No ondelete: the default NO ACTION. A category row is deleted only by the cascade from its
-    # user, one DELETE that removes parents and children together, and a parent that is still
+    # user, one DELETE that removes parents and subcategories together, and a parent that is still
     # referenced is a bug to surface, not a thing to cascade or null out. Deleting a user with a
-    # parent and its child is covered by a repository test.
+    # parent and its subcategory is covered by a repository test.
     # No relationship either: lazy loading it in async code raises MissingGreenlet.
     parent_id: Mapped[int | None] = mapped_column(ForeignKey("categories.id"))
 

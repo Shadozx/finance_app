@@ -97,7 +97,7 @@ class TestUpdateCategory:
 
         category_repo_mock.get_by_ids_for_update.return_value = [existing_category]
         category_repo_mock.get_by_user_and_name.return_value = None
-        category_repo_mock.has_children.return_value = False
+        category_repo_mock.has_subcategories.return_value = False
         category_repo_mock.has_budgets.return_value = False
 
         category_repo_mock.update.side_effect = as_persisted
@@ -366,11 +366,11 @@ class TestArchiveCategory:
         unit_of_work_mock: UnitOfWork,
         existing_category: Category,
     ):
-        category_repo_mock.get_family_for_update.return_value = [existing_category]
+        category_repo_mock.get_with_subcategories_for_update.return_value = [existing_category]
 
         await category_service.archive_category(existing_category.id, existing_category.user_id)
 
-        category_repo_mock.get_family_for_update.assert_called_once_with(
+        category_repo_mock.get_with_subcategories_for_update.assert_called_once_with(
             existing_category.id, existing_category.user_id
         )
 
@@ -378,20 +378,20 @@ class TestArchiveCategory:
 
         unit_of_work_mock.commit.assert_awaited_once()
 
-    async def test_archive_category_archives_children_with_same_time(
+    async def test_archive_category_archives_subcategories_with_same_time(
         self,
         category_service: CategoryService,
         category_repo_mock: CategoryRepository,
         existing_category: Category,
     ):
-        category_repo_mock.get_family_for_update.return_value = [existing_category]
+        category_repo_mock.get_with_subcategories_for_update.return_value = [existing_category]
 
         await category_service.archive_category(existing_category.id, existing_category.user_id)
 
         archived_category, archived_at = category_repo_mock.archive.call_args.args
 
         assert archived_category is existing_category
-        category_repo_mock.archive_active_children.assert_called_once_with(
+        category_repo_mock.archive_active_subcategories.assert_called_once_with(
             existing_category.id, archived_at
         )
 
@@ -404,7 +404,7 @@ class TestArchiveCategory:
         category_id = 999
         user_id = 1
 
-        category_repo_mock.get_family_for_update.return_value = []
+        category_repo_mock.get_with_subcategories_for_update.return_value = []
         category_repo_mock.get_by_id.return_value = None
 
         with capture_logs() as logs, pytest.raises(NotFoundException, match="Category not found"):
@@ -425,7 +425,7 @@ class TestArchiveCategory:
     ):
         wrong_user = existing_category.user_id + 1
 
-        category_repo_mock.get_family_for_update.return_value = []
+        category_repo_mock.get_with_subcategories_for_update.return_value = []
         category_repo_mock.get_by_id.return_value = existing_category
 
         with capture_logs() as logs, pytest.raises(NotFoundException, match="Category not found"):
@@ -449,13 +449,13 @@ class TestArchiveCategory:
 
         existing_category.archived_at = datetime(2026, 5, 1, tzinfo=UTC)
 
-        category_repo_mock.get_family_for_update.return_value = [existing_category]
+        category_repo_mock.get_with_subcategories_for_update.return_value = [existing_category]
 
         with pytest.raises(NotAllowedActionException, match="Category is archived"):
             await category_service.archive_category(category_id, user_id)
 
         category_repo_mock.archive.assert_not_called()
-        category_repo_mock.archive_active_children.assert_not_called()
+        category_repo_mock.archive_active_subcategories.assert_not_called()
 
         unit_of_work_mock.commit.assert_not_awaited()
 
@@ -472,7 +472,7 @@ class TestRestoreCategory:
         )
 
     @pytest.fixture
-    def archived_child(self, archived_category: Category) -> Category:
+    def archived_subcategory(self, archived_category: Category) -> Category:
         return make_category(
             id=archived_category.id + 1,
             name="Taxi",
@@ -488,11 +488,11 @@ class TestRestoreCategory:
         unit_of_work_mock: UnitOfWork,
         archived_category: Category,
     ):
-        category_repo_mock.get_family_for_update.return_value = [archived_category]
+        category_repo_mock.get_with_subcategories_for_update.return_value = [archived_category]
 
         await category_service.restore_category(archived_category.id, archived_category.user_id)
 
-        category_repo_mock.get_family_for_update.assert_called_once_with(
+        category_repo_mock.get_with_subcategories_for_update.assert_called_once_with(
             archived_category.id, archived_category.user_id
         )
 
@@ -500,7 +500,7 @@ class TestRestoreCategory:
 
         unit_of_work_mock.commit.assert_awaited_once()
 
-    async def test_restore_category_restores_children_archived_with_it(
+    async def test_restore_category_restores_subcategories_archived_with_it(
         self,
         category_service: CategoryService,
         category_repo_mock: CategoryRepository,
@@ -508,11 +508,11 @@ class TestRestoreCategory:
     ):
         archived_at = archived_category.archived_at
 
-        category_repo_mock.get_family_for_update.return_value = [archived_category]
+        category_repo_mock.get_with_subcategories_for_update.return_value = [archived_category]
 
         await category_service.restore_category(archived_category.id, archived_category.user_id)
 
-        category_repo_mock.restore_children_archived_at.assert_called_once_with(
+        category_repo_mock.restore_subcategories_archived_at.assert_called_once_with(
             archived_category.id, archived_at
         )
 
@@ -525,7 +525,7 @@ class TestRestoreCategory:
         category_id = 999
         user_id = 1
 
-        category_repo_mock.get_family_for_update.return_value = []
+        category_repo_mock.get_with_subcategories_for_update.return_value = []
         category_repo_mock.get_by_id.return_value = None
 
         with capture_logs() as logs, pytest.raises(NotFoundException, match="Category not found"):
@@ -546,7 +546,7 @@ class TestRestoreCategory:
     ):
         wrong_user_id = archived_category.user_id + 1
 
-        category_repo_mock.get_family_for_update.return_value = []
+        category_repo_mock.get_with_subcategories_for_update.return_value = []
         category_repo_mock.get_by_id.return_value = archived_category
 
         with capture_logs() as logs, pytest.raises(NotFoundException, match="Category not found"):
@@ -566,7 +566,7 @@ class TestRestoreCategory:
     ):
         not_archived_category = make_category(name="Foods", archived_at=None)
 
-        category_repo_mock.get_family_for_update.return_value = [not_archived_category]
+        category_repo_mock.get_with_subcategories_for_update.return_value = [not_archived_category]
 
         with pytest.raises(NotAllowedActionException, match="Category is not archived"):
             await category_service.restore_category(
@@ -577,21 +577,23 @@ class TestRestoreCategory:
 
         unit_of_work_mock.commit.assert_not_awaited()
 
-    async def test_restore_category_child_under_archived_parent(
+    async def test_restore_category_subcategory_under_archived_parent(
         self,
         category_service: CategoryService,
         category_repo_mock: CategoryRepository,
         unit_of_work_mock: UnitOfWork,
         archived_category: Category,
-        archived_child: Category,
+        archived_subcategory: Category,
     ):
-        category_repo_mock.get_family_for_update.return_value = [archived_child]
+        category_repo_mock.get_with_subcategories_for_update.return_value = [archived_subcategory]
         category_repo_mock.get_by_id.return_value = archived_category
 
         with pytest.raises(
             NotAllowedActionException, match=CATEGORY_PARENT_ARCHIVED_MESSAGE
         ) as exc_info:
-            await category_service.restore_category(archived_child.id, archived_child.user_id)
+            await category_service.restore_category(
+                archived_subcategory.id, archived_subcategory.user_id
+            )
 
         assert exc_info.value.code == ErrorCode.ARCHIVED
 
@@ -601,21 +603,23 @@ class TestRestoreCategory:
 
         unit_of_work_mock.commit.assert_not_awaited()
 
-    async def test_restore_category_child_under_active_parent(
+    async def test_restore_category_subcategory_under_active_parent(
         self,
         category_service: CategoryService,
         category_repo_mock: CategoryRepository,
         unit_of_work_mock: UnitOfWork,
         existing_category: Category,
-        archived_child: Category,
+        archived_subcategory: Category,
     ):
-        category_repo_mock.get_family_for_update.return_value = [archived_child]
+        category_repo_mock.get_with_subcategories_for_update.return_value = [archived_subcategory]
         category_repo_mock.get_by_id.return_value = existing_category
 
-        await category_service.restore_category(archived_child.id, archived_child.user_id)
+        await category_service.restore_category(
+            archived_subcategory.id, archived_subcategory.user_id
+        )
 
-        category_repo_mock.restore_children_archived_at.assert_not_called()
+        category_repo_mock.restore_subcategories_archived_at.assert_not_called()
 
-        category_repo_mock.restore.assert_called_once_with(archived_child)
+        category_repo_mock.restore.assert_called_once_with(archived_subcategory)
 
         unit_of_work_mock.commit.assert_awaited_once()
