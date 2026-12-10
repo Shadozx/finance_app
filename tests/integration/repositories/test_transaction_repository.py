@@ -28,6 +28,87 @@ from app.repositories import (
 from app.schemas import CategoryStatisticsFilters, StatisticsFilters, TransactionFilters
 from tests.integration.repositories.helpers import make_transaction
 
+# The period of TestGetSpentByBudgets.budget, so one expense serves every aggregation
+PERIOD_START = date(2026, 7, 1)
+PERIOD_END = date(2026, 7, 31)
+EXPENSE_DATE = date(2026, 7, 10)
+PARENT_EXPENSE = Decimal("100.00")
+SUBCATEGORY_EXPENSE = Decimal("40.00")
+# A split across the parent category, its subcategory and an unrelated category
+PARENT_PART = Decimal("30.00")
+SUBCATEGORY_PART = Decimal("50.00")
+HOUSEHOLD_PART = Decimal("20.00")
+
+
+async def add_expense(
+    transaction_repository: TransactionRepository,
+    account: Account,
+    category_id: int | None,
+    amount: Decimal,
+) -> Transaction:
+    return await transaction_repository.add(
+        make_transaction(
+            type=TransactionType.EXPENSE,
+            kind=TransactionKind.REGULAR,
+            amount=amount,
+            currency_code=account.currency_code,
+            category_id=category_id,
+            user_id=account.user_id,
+            account_id=account.id,
+            date=EXPENSE_DATE,
+        )
+    )
+
+
+async def add_split_expense(
+    transaction_repository: TransactionRepository,
+    transaction_split_repository: TransactionSplitRepository,
+    account: Account,
+    parts: dict[int, Decimal],
+) -> Transaction:
+    """An expense split into parts, category id -> amount; its own category stays empty."""
+    split_transaction = await add_expense(
+        transaction_repository, account, None, sum(parts.values(), Decimal("0"))
+    )
+
+    await transaction_split_repository.add_all(
+        [
+            TransactionSplit(
+                transaction_id=split_transaction.id,
+                category_id=category_id,
+                amount=amount,
+                settled_amount=amount,
+            )
+            for category_id, amount in parts.items()
+        ]
+    )
+
+    return split_transaction
+
+
+@pytest.fixture
+async def household(category_repository: CategoryRepository, user: User):
+    return await category_repository.add(
+        Category(type=CategoryType.ANY, name="Household", user_id=user.id)
+    )
+
+
+@pytest.fixture
+async def split_expense(
+    transaction_repository: TransactionRepository,
+    transaction_split_repository: TransactionSplitRepository,
+    uah_account: Account,
+    category: Category,
+    subcategory: Category,
+    household: Category,
+):
+    return await add_split_expense(
+        transaction_repository,
+        transaction_split_repository,
+        uah_account,
+        {category.id: PARENT_PART, subcategory.id: SUBCATEGORY_PART, household.id: HOUSEHOLD_PART},
+    )
+
 
 @pytest.fixture
 async def transaction(
@@ -951,6 +1032,98 @@ class TestFilters:
 
         assert user_transactions[0].id == in_range.id
 
+    async def test_filter_by_category_includes_subcategory_transaction(
+        self,
+        transaction_repository: TransactionRepository,
+        user: User,
+        uah_account: Account,
+        category: Category,
+        subcategory: Category,
+    ):
+        subcategory_transaction = await add_expense(
+            transaction_repository, uah_account, subcategory.id, SUBCATEGORY_EXPENSE
+        )
+
+        user_transactions = await transaction_repository.get_by_user(
+            user.id, TransactionFilters(category_id=category.id)
+        )
+
+        assert [t.id for t in user_transactions] == [subcategory_transaction.id]
+
+    async def test_filter_by_category_keeps_own_transactions_with_subcategories(
+        self,
+        transaction_repository: TransactionRepository,
+        user: User,
+        uah_account: Account,
+        category: Category,
+        subcategory: Category,
+    ):
+        parent_transaction = await add_expense(
+            transaction_repository, uah_account, category.id, PARENT_EXPENSE
+        )
+        subcategory_transaction = await add_expense(
+            transaction_repository, uah_account, subcategory.id, SUBCATEGORY_EXPENSE
+        )
+
+        user_transactions = await transaction_repository.get_by_user(
+            user.id, TransactionFilters(category_id=category.id)
+        )
+
+        assert sorted(t.id for t in user_transactions) == sorted(
+            [parent_transaction.id, subcategory_transaction.id]
+        )
+
+    async def test_filter_by_subcategory_skips_parent_transaction(
+        self,
+        transaction_repository: TransactionRepository,
+        user: User,
+        uah_account: Account,
+        category: Category,
+        subcategory: Category,
+    ):
+        await add_expense(transaction_repository, uah_account, category.id, PARENT_EXPENSE)
+        subcategory_transaction = await add_expense(
+            transaction_repository, uah_account, subcategory.id, SUBCATEGORY_EXPENSE
+        )
+
+        user_transactions = await transaction_repository.get_by_user(
+            user.id, TransactionFilters(category_id=subcategory.id)
+        )
+
+        assert [t.id for t in user_transactions] == [subcategory_transaction.id]
+
+    async def test_filter_by_category_includes_archived_subcategory_transaction(
+        self,
+        transaction_repository: TransactionRepository,
+        user: User,
+        uah_account: Account,
+        category: Category,
+        archived_subcategory: Category,
+    ):
+        archived_subcategory_transaction = await add_expense(
+            transaction_repository, uah_account, archived_subcategory.id, SUBCATEGORY_EXPENSE
+        )
+
+        user_transactions = await transaction_repository.get_by_user(
+            user.id, TransactionFilters(category_id=category.id)
+        )
+
+        assert [t.id for t in user_transactions] == [archived_subcategory_transaction.id]
+
+    async def test_filter_by_category_lists_split_across_subcategory_once(
+        self,
+        transaction_repository: TransactionRepository,
+        user: User,
+        category: Category,
+        split_expense: Transaction,
+    ):
+        """Parts on the category and on its subcategory still make one row."""
+        user_transactions = await transaction_repository.get_by_user(
+            user.id, TransactionFilters(category_id=category.id)
+        )
+
+        assert [t.id for t in user_transactions] == [split_expense.id]
+
 
 class TestUpdate:
     async def test_update(
@@ -1173,6 +1346,143 @@ class TestGetSummary:
         assert totals[(uah_currency.code, TransactionType.INCOME)] == Decimal("450.00")
         assert totals[(usd_currency.code, TransactionType.EXPENSE)] == Decimal("75.00")
         assert totals[(usd_currency.code, TransactionType.INCOME)] == Decimal("10000.00")
+
+    async def test_get_summary_filter_by_category_counts_split_part(
+        self,
+        transaction_repository: TransactionRepository,
+        transaction_split_repository: TransactionSplitRepository,
+        user: User,
+        uah_account: Account,
+        category: Category,
+        household: Category,
+    ):
+        """A split transaction has no category of its own; its part in the category counts."""
+        await add_split_expense(
+            transaction_repository,
+            transaction_split_repository,
+            uah_account,
+            {category.id: PARENT_PART, household.id: HOUSEHOLD_PART},
+        )
+
+        summary = await transaction_repository.get_summary(
+            user.id,
+            StatisticsFilters(
+                start_date=PERIOD_START, end_date=PERIOD_END, category_id=category.id
+            ),
+        )
+
+        assert {(row.currency_code, row.type): row.total for row in summary} == {
+            (uah_account.currency_code, TransactionType.EXPENSE): PARENT_PART
+        }
+
+    async def test_get_summary_filter_by_category_includes_subcategory(
+        self,
+        transaction_repository: TransactionRepository,
+        user: User,
+        uah_account: Account,
+        category: Category,
+        subcategory: Category,
+    ):
+        await add_expense(transaction_repository, uah_account, subcategory.id, SUBCATEGORY_EXPENSE)
+
+        summary = await transaction_repository.get_summary(
+            user.id,
+            StatisticsFilters(
+                start_date=PERIOD_START, end_date=PERIOD_END, category_id=category.id
+            ),
+        )
+
+        assert {(row.currency_code, row.type): row.total for row in summary} == {
+            (uah_account.currency_code, TransactionType.EXPENSE): SUBCATEGORY_EXPENSE
+        }
+
+    async def test_get_summary_filter_by_category_keeps_own_expenses_with_subcategories(
+        self,
+        transaction_repository: TransactionRepository,
+        user: User,
+        uah_account: Account,
+        category: Category,
+        subcategory: Category,
+    ):
+        await add_expense(transaction_repository, uah_account, category.id, PARENT_EXPENSE)
+        await add_expense(transaction_repository, uah_account, subcategory.id, SUBCATEGORY_EXPENSE)
+
+        summary = await transaction_repository.get_summary(
+            user.id,
+            StatisticsFilters(
+                start_date=PERIOD_START, end_date=PERIOD_END, category_id=category.id
+            ),
+        )
+
+        assert {(row.currency_code, row.type): row.total for row in summary} == {
+            (uah_account.currency_code, TransactionType.EXPENSE): PARENT_EXPENSE
+            + SUBCATEGORY_EXPENSE
+        }
+
+    async def test_get_summary_filter_by_subcategory_skips_parent(
+        self,
+        transaction_repository: TransactionRepository,
+        user: User,
+        uah_account: Account,
+        category: Category,
+        subcategory: Category,
+    ):
+        await add_expense(transaction_repository, uah_account, category.id, PARENT_EXPENSE)
+        await add_expense(transaction_repository, uah_account, subcategory.id, SUBCATEGORY_EXPENSE)
+
+        summary = await transaction_repository.get_summary(
+            user.id,
+            StatisticsFilters(
+                start_date=PERIOD_START, end_date=PERIOD_END, category_id=subcategory.id
+            ),
+        )
+
+        assert {(row.currency_code, row.type): row.total for row in summary} == {
+            (uah_account.currency_code, TransactionType.EXPENSE): SUBCATEGORY_EXPENSE
+        }
+
+    async def test_get_summary_filter_by_category_includes_archived_subcategory(
+        self,
+        transaction_repository: TransactionRepository,
+        user: User,
+        uah_account: Account,
+        category: Category,
+        archived_subcategory: Category,
+    ):
+        await add_expense(
+            transaction_repository, uah_account, archived_subcategory.id, SUBCATEGORY_EXPENSE
+        )
+
+        summary = await transaction_repository.get_summary(
+            user.id,
+            StatisticsFilters(
+                start_date=PERIOD_START, end_date=PERIOD_END, category_id=category.id
+            ),
+        )
+
+        assert {(row.currency_code, row.type): row.total for row in summary} == {
+            (uah_account.currency_code, TransactionType.EXPENSE): SUBCATEGORY_EXPENSE
+        }
+
+    async def test_get_summary_filter_by_category_sums_split_parts_with_subcategory(
+        self,
+        transaction_repository: TransactionRepository,
+        user: User,
+        uah_account: Account,
+        category: Category,
+        split_expense: Transaction,
+    ):
+        """Each part on the category or its subcategory counts once; the Household part not."""
+        summary = await transaction_repository.get_summary(
+            user.id,
+            StatisticsFilters(
+                start_date=PERIOD_START, end_date=PERIOD_END, category_id=category.id
+            ),
+        )
+
+        assert {(row.currency_code, row.type): row.total for row in summary} == {
+            (uah_account.currency_code, TransactionType.EXPENSE): PARENT_PART + SUBCATEGORY_PART
+        }
 
     async def test_get_summary_excludes_adjustment(
         self,
@@ -2208,6 +2518,131 @@ class TestGetByCategory:
 
         assert sum(row.total for row in by_category) == expense_total
 
+    async def test_get_by_category_filter_by_category_includes_subcategory(
+        self,
+        transaction_repository: TransactionRepository,
+        user: User,
+        uah_account: Account,
+        category: Category,
+        subcategory: Category,
+    ):
+        await add_expense(transaction_repository, uah_account, subcategory.id, SUBCATEGORY_EXPENSE)
+
+        summary = await transaction_repository.get_by_category(
+            user.id,
+            CategoryStatisticsFilters(
+                type=TransactionType.EXPENSE,
+                start_date=PERIOD_START,
+                end_date=PERIOD_END,
+                category_id=category.id,
+            ),
+        )
+
+        assert {row.category_id: row.total for row in summary} == {
+            subcategory.id: SUBCATEGORY_EXPENSE
+        }
+
+    async def test_get_by_category_filter_by_category_keeps_own_row_with_subcategories(
+        self,
+        transaction_repository: TransactionRepository,
+        user: User,
+        uah_account: Account,
+        category: Category,
+        subcategory: Category,
+    ):
+        await add_expense(transaction_repository, uah_account, category.id, PARENT_EXPENSE)
+        await add_expense(transaction_repository, uah_account, subcategory.id, SUBCATEGORY_EXPENSE)
+
+        summary = await transaction_repository.get_by_category(
+            user.id,
+            CategoryStatisticsFilters(
+                type=TransactionType.EXPENSE,
+                start_date=PERIOD_START,
+                end_date=PERIOD_END,
+                category_id=category.id,
+            ),
+        )
+
+        assert {row.category_id: row.total for row in summary} == {
+            category.id: PARENT_EXPENSE,
+            subcategory.id: SUBCATEGORY_EXPENSE,
+        }
+
+    async def test_get_by_category_filter_by_subcategory_skips_parent(
+        self,
+        transaction_repository: TransactionRepository,
+        user: User,
+        uah_account: Account,
+        category: Category,
+        subcategory: Category,
+    ):
+        await add_expense(transaction_repository, uah_account, category.id, PARENT_EXPENSE)
+        await add_expense(transaction_repository, uah_account, subcategory.id, SUBCATEGORY_EXPENSE)
+
+        summary = await transaction_repository.get_by_category(
+            user.id,
+            CategoryStatisticsFilters(
+                type=TransactionType.EXPENSE,
+                start_date=PERIOD_START,
+                end_date=PERIOD_END,
+                category_id=subcategory.id,
+            ),
+        )
+
+        assert {row.category_id: row.total for row in summary} == {
+            subcategory.id: SUBCATEGORY_EXPENSE
+        }
+
+    async def test_get_by_category_filter_by_category_includes_archived_subcategory(
+        self,
+        transaction_repository: TransactionRepository,
+        user: User,
+        uah_account: Account,
+        category: Category,
+        archived_subcategory: Category,
+    ):
+        await add_expense(
+            transaction_repository, uah_account, archived_subcategory.id, SUBCATEGORY_EXPENSE
+        )
+
+        summary = await transaction_repository.get_by_category(
+            user.id,
+            CategoryStatisticsFilters(
+                type=TransactionType.EXPENSE,
+                start_date=PERIOD_START,
+                end_date=PERIOD_END,
+                category_id=category.id,
+            ),
+        )
+
+        assert {row.category_id: row.total for row in summary} == {
+            archived_subcategory.id: SUBCATEGORY_EXPENSE
+        }
+
+    async def test_get_by_category_filter_by_category_sums_split_parts_with_subcategory(
+        self,
+        transaction_repository: TransactionRepository,
+        user: User,
+        category: Category,
+        subcategory: Category,
+        split_expense: Transaction,
+    ):
+        """Parts on the category and its subcategory stay separate rows; Household is left out."""
+        summary = await transaction_repository.get_by_category(
+            user.id,
+            CategoryStatisticsFilters(
+                type=TransactionType.EXPENSE,
+                start_date=PERIOD_START,
+                end_date=PERIOD_END,
+                category_id=category.id,
+            ),
+        )
+
+        assert {row.category_id: row.total for row in summary} == {
+            category.id: PARENT_PART,
+            subcategory.id: SUBCATEGORY_PART,
+        }
+
 
 class TestGetSpentByBudgets:
     @pytest.fixture
@@ -2225,8 +2660,8 @@ class TestGetSpentByBudgets:
                 currency_code=uah_currency.code,
                 category_id=category.id,
                 user_id=user.id,
-                start_date=date(2026, 7, 1),
-                end_date=date(2026, 7, 31),
+                start_date=PERIOD_START,
+                end_date=PERIOD_END,
             )
         )
 
@@ -2900,6 +3335,92 @@ class TestGetSpentByBudgets:
         spent = await transaction_repository.get_spent_by_budgets(user.id, [budget.id])
 
         assert spent == {budget.id: Decimal("300.00")}
+
+    async def test_get_spent_by_budgets_counts_subcategory_expense(
+        self,
+        transaction_repository: TransactionRepository,
+        user: User,
+        uah_account: Account,
+        subcategory: Category,
+        budget: Budget,
+    ):
+        await add_expense(transaction_repository, uah_account, subcategory.id, SUBCATEGORY_EXPENSE)
+
+        spent = await transaction_repository.get_spent_by_budgets(user.id, [budget.id])
+
+        assert spent == {budget.id: SUBCATEGORY_EXPENSE}
+
+    async def test_get_spent_by_budgets_keeps_own_expenses_with_subcategories(
+        self,
+        transaction_repository: TransactionRepository,
+        user: User,
+        uah_account: Account,
+        category: Category,
+        subcategory: Category,
+        budget: Budget,
+    ):
+        await add_expense(transaction_repository, uah_account, category.id, PARENT_EXPENSE)
+        await add_expense(transaction_repository, uah_account, subcategory.id, SUBCATEGORY_EXPENSE)
+
+        spent = await transaction_repository.get_spent_by_budgets(user.id, [budget.id])
+
+        assert spent == {budget.id: PARENT_EXPENSE + SUBCATEGORY_EXPENSE}
+
+    async def test_get_spent_by_budgets_subcategory_budget_skips_parent_expense(
+        self,
+        budget_repository: BudgetRepository,
+        transaction_repository: TransactionRepository,
+        user: User,
+        uah_account: Account,
+        category: Category,
+        subcategory: Category,
+        budget: Budget,
+    ):
+        subcategory_budget = await budget_repository.add(
+            Budget(
+                name="Subcategory July",
+                amount=budget.amount,
+                currency_code=budget.currency_code,
+                category_id=subcategory.id,
+                user_id=user.id,
+                start_date=budget.start_date,
+                end_date=budget.end_date,
+            )
+        )
+        await add_expense(transaction_repository, uah_account, category.id, PARENT_EXPENSE)
+        await add_expense(transaction_repository, uah_account, subcategory.id, SUBCATEGORY_EXPENSE)
+
+        spent = await transaction_repository.get_spent_by_budgets(user.id, [subcategory_budget.id])
+
+        assert spent == {subcategory_budget.id: SUBCATEGORY_EXPENSE}
+
+    async def test_get_spent_by_budgets_counts_archived_subcategory_expense(
+        self,
+        transaction_repository: TransactionRepository,
+        user: User,
+        uah_account: Account,
+        archived_subcategory: Category,
+        budget: Budget,
+    ):
+        await add_expense(
+            transaction_repository, uah_account, archived_subcategory.id, SUBCATEGORY_EXPENSE
+        )
+
+        spent = await transaction_repository.get_spent_by_budgets(user.id, [budget.id])
+
+        assert spent == {budget.id: SUBCATEGORY_EXPENSE}
+
+    async def test_get_spent_by_budgets_sums_split_parts_with_subcategory(
+        self,
+        transaction_repository: TransactionRepository,
+        user: User,
+        split_expense: Transaction,
+        budget: Budget,
+    ):
+        """Each part on the category or its subcategory counts once; the Household part not."""
+        spent = await transaction_repository.get_spent_by_budgets(user.id, [budget.id])
+
+        assert spent == {budget.id: PARENT_PART + SUBCATEGORY_PART}
 
 
 class TestGetBalance:

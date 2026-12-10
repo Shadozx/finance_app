@@ -1,10 +1,36 @@
 from datetime import datetime
 
-from sqlalchemy import exists, or_, select, update
+from sqlalchemy import (
+    ColumnElement,
+    Select,
+    SQLColumnExpression,
+    exists,
+    or_,
+    select,
+    update,
+)
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models import USABLE_CATEGORY_TYPES, Budget, Category, CategoryType, TransactionType
 from app.schemas import CategoryStatus
+
+
+def is_category_or_its_subcategory(
+    category_id: int | SQLColumnExpression[int],
+) -> ColumnElement[bool]:
+    """Whether a categories row is the given category or one of its subcategories.
+
+    Archived subcategories match too: their history counts towards the parent. The id may be a
+    column, e.g. Budget.category_id, which correlates the condition with the outer query.
+    """
+    return or_(Category.id == category_id, Category.parent_id == category_id)
+
+
+def category_with_subcategories_ids(
+    category_id: int | SQLColumnExpression[int],
+) -> Select[tuple[int]]:
+    """Ids of the given category and its subcategories, archived ones too, for an IN filter."""
+    return select(Category.id).where(is_category_or_its_subcategory(category_id))
 
 
 class CategoryRepository:
@@ -58,10 +84,7 @@ class CategoryRepository:
         """
         result = await self.session.execute(
             select(Category)
-            .where(
-                or_(Category.id == category_id, Category.parent_id == category_id),
-                Category.user_id == user_id,
-            )
+            .where(is_category_or_its_subcategory(category_id), Category.user_id == user_id)
             .order_by(Category.id)
             .with_for_update()
             .execution_options(populate_existing=True)
@@ -76,9 +99,7 @@ class CategoryRepository:
 
     async def has_budgets(self, category_id: int) -> bool:
         """Whether a budget sits on the category or on any of its subcategories."""
-        category_ids = select(Category.id).where(
-            or_(Category.id == category_id, Category.parent_id == category_id)
-        )
+        category_ids = category_with_subcategories_ids(category_id)
 
         return (
             await self.session.execute(select(exists().where(Budget.category_id.in_(category_ids))))

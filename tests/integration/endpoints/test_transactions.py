@@ -42,6 +42,11 @@ EXTRA_FORBIDDEN = "extra_forbidden"
 # More pages than any test here creates rows for
 MAX_WALKED_PAGES = 20
 
+SUBCATEGORY_NAME = "Subcategory"
+SUBCATEGORY_AMOUNT = "40.00"
+PARENT_PART = "30.00"
+SUBCATEGORY_PART = "50.00"
+
 
 async def get_page(client: AsyncClient, headers: dict[str, str], **params: object) -> dict:
     response = await client.get(API_TRANSACTIONS, params=params, headers=headers)
@@ -2213,6 +2218,56 @@ class TestGetTransactionsFilters:
         assert response.status_code == status.HTTP_422_UNPROCESSABLE_CONTENT, reason
         field_name = next(iter(params))
         assert response.json()["errors"][0]["loc"] == ["query", field_name]
+
+    async def test_get_transactions_filter_by_category_includes_subcategories(
+        self,
+        client: AsyncClient,
+        authenticated_user: AuthenticatedUser,
+        created_account: AccountData,
+        active_currency: CurrencyData,
+        created_category: CategoryData,
+    ):
+        """A subcategory's transaction is listed under the category; a receipt split across
+        the category and its subcategory is listed once."""
+        headers = authenticated_user["headers"]
+
+        subcategory = await create_category(
+            client, category_payload(SUBCATEGORY_NAME, parent_id=created_category["id"]), headers
+        )
+
+        subcategory_transaction = await create_transaction(
+            client,
+            transaction_payload(
+                amount=SUBCATEGORY_AMOUNT,
+                currency_code=active_currency["code"],
+                category_id=subcategory["id"],
+                account_id=created_account["id"],
+            ),
+            headers,
+        )
+
+        split_transaction = await create_transaction(
+            client,
+            transaction_payload(
+                amount=str(Decimal(PARENT_PART) + Decimal(SUBCATEGORY_PART)),
+                currency_code=active_currency["code"],
+                account_id=created_account["id"],
+                splits=[
+                    split_payload(created_category["id"], PARENT_PART),
+                    split_payload(subcategory["id"], SUBCATEGORY_PART),
+                ],
+            ),
+            headers,
+        )
+
+        response = await client.get(
+            API_TRANSACTIONS, params={"category_id": created_category["id"]}, headers=headers
+        )
+
+        assert response.status_code == status.HTTP_200_OK
+        assert sorted(transaction["id"] for transaction in response.json()["items"]) == sorted(
+            [subcategory_transaction["id"], split_transaction["id"]]
+        )
 
 
 class TestPaginationBoundaries:

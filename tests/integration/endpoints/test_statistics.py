@@ -21,12 +21,58 @@ from tests.integration.endpoints.helpers import (
 from tests.integration.endpoints.types import (
     AccountData,
     AuthenticatedUser,
+    CategoryData,
     CurrencyData,
 )
 
 API_SUMMARY = "/api/v1/statistics/summary"
 
 API_CATEGORIES = "/api/v1/statistics/categories"
+
+PERIOD = {"start_date": "2026-01-01", "end_date": "2026-03-31"}
+EXPENSE_DATE = "2026-02-10"
+SUBCATEGORY_NAME = "Subcategory"
+HOUSEHOLD_NAME = "Household"
+PARENT_PART = "30.00"
+SUBCATEGORY_PART = "50.00"
+HOUSEHOLD_PART = "20.00"
+
+
+@pytest.fixture
+async def subcategory_with_split_expense(
+    client: AsyncClient,
+    authenticated_user: AuthenticatedUser,
+    created_account: AccountData,
+    active_currency: CurrencyData,
+    created_category: CategoryData,
+) -> CategoryData:
+    """A subcategory of created_category and one expense split across created_category,
+    the subcategory and an unrelated Household."""
+    headers = authenticated_user["headers"]
+
+    subcategory = await create_category(
+        client, category_payload(SUBCATEGORY_NAME, parent_id=created_category["id"]), headers
+    )
+    household = await create_category(client, category_payload(name=HOUSEHOLD_NAME), headers)
+
+    await create_transaction(
+        client,
+        transaction_payload(
+            date=EXPENSE_DATE,
+            amount=str(Decimal(PARENT_PART) + Decimal(SUBCATEGORY_PART) + Decimal(HOUSEHOLD_PART)),
+            transaction_type="EXPENSE",
+            currency_code=active_currency["code"],
+            account_id=created_account["id"],
+            splits=[
+                split_payload(created_category["id"], PARENT_PART),
+                split_payload(subcategory["id"], SUBCATEGORY_PART),
+                split_payload(household["id"], HOUSEHOLD_PART),
+            ],
+        ),
+        headers,
+    )
+
+    return subcategory
 
 
 @pytest.fixture
@@ -522,6 +568,27 @@ class TestGetSummary:
 
         assert response.status_code == status.HTTP_401_UNAUTHORIZED
         assert "detail" in response.json()
+
+    async def test_get_summary_filter_by_category_includes_subcategories(
+        self,
+        client: AsyncClient,
+        authenticated_user: AuthenticatedUser,
+        active_currency: CurrencyData,
+        created_category: CategoryData,
+        subcategory_with_split_expense: CategoryData,
+    ):
+        """Parts on the category and its subcategory count; the Household part not."""
+        response = await client.get(
+            API_SUMMARY,
+            params={**PERIOD, "category_id": created_category["id"]},
+            headers=authenticated_user["headers"],
+        )
+
+        assert response.status_code == status.HTTP_200_OK
+
+        summary = summaries_by_code(response.json())[active_currency["code"]]
+
+        assert Decimal(summary["expense"]) == Decimal(PARENT_PART) + Decimal(SUBCATEGORY_PART)
 
 
 def categories_of(body: dict, currency_code: str) -> list[dict]:
@@ -1184,3 +1251,70 @@ class TestGetCategories:
         cats = categories_of(categories_response.json(), active_currency["code"])
 
         assert sum(Decimal(c["total"]) for c in cats) == Decimal(summary["expense"])
+
+    async def test_get_categories_filter_by_category_includes_subcategories(
+        self,
+        client: AsyncClient,
+        authenticated_user: AuthenticatedUser,
+        active_currency: CurrencyData,
+        created_category: CategoryData,
+        subcategory_with_split_expense: CategoryData,
+    ):
+        """The category and its subcategory come as separate rows; Household is left out."""
+        response = await client.get(
+            API_CATEGORIES,
+            params={**PERIOD, "type": "EXPENSE", "category_id": created_category["id"]},
+            headers=authenticated_user["headers"],
+        )
+
+        assert response.status_code == status.HTTP_200_OK
+
+        cats = categories_of(response.json(), active_currency["code"])
+
+        assert {c["category_id"]: Decimal(c["total"]) for c in cats} == {
+            created_category["id"]: Decimal(PARENT_PART),
+            subcategory_with_split_expense["id"]: Decimal(SUBCATEGORY_PART),
+        }
+
+    @pytest.mark.parametrize(
+        "filtered, expected_expense",
+        [
+            pytest.param("parent", Decimal(PARENT_PART) + Decimal(SUBCATEGORY_PART), id="parent"),
+            pytest.param("subcategory", Decimal(SUBCATEGORY_PART), id="subcategory"),
+        ],
+    )
+    async def test_get_categories_filtered_total_matches_filtered_summary(
+        self,
+        client: AsyncClient,
+        authenticated_user: AuthenticatedUser,
+        active_currency: CurrencyData,
+        created_category: CategoryData,
+        subcategory_with_split_expense: CategoryData,
+        filtered: str,
+        expected_expense: Decimal,
+    ):
+        """With the same category filter both endpoints count the same money."""
+        category = created_category if filtered == "parent" else subcategory_with_split_expense
+        params = {
+            **PERIOD,
+            "currency_code": active_currency["code"],
+            "category_id": category["id"],
+        }
+
+        summary_response = await client.get(
+            API_SUMMARY, params=params, headers=authenticated_user["headers"]
+        )
+        categories_response = await client.get(
+            API_CATEGORIES,
+            params={**params, "type": "EXPENSE"},
+            headers=authenticated_user["headers"],
+        )
+
+        assert summary_response.status_code == status.HTTP_200_OK
+        assert categories_response.status_code == status.HTTP_200_OK
+
+        summary = summaries_by_code(summary_response.json())[active_currency["code"]]
+        cats = categories_of(categories_response.json(), active_currency["code"])
+
+        assert Decimal(summary["expense"]) == expected_expense
+        assert sum(Decimal(c["total"]) for c in cats) == expected_expense

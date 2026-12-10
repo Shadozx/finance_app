@@ -25,6 +25,7 @@ from app.models import (
     TransactionSplit,
     TransactionType,
 )
+from app.repositories.category_repository import category_with_subcategories_ids
 from app.repositories.types import CategorySummaryRow, SummaryRow, TransactionFilterProtocol
 from app.schemas import (
     CategoryStatisticsFilters,
@@ -93,11 +94,27 @@ class TransactionRepository:
         user_id: int,
         filters: StatisticsFilters,
     ) -> list[SummaryRow]:
+        """Totals by currency and type.
+
+        Without a category filter the totals are sums of whole transactions. With one they are
+        sums of the parts that fall into the category or its subcategories: a split transaction
+        has no category of its own, and only some of its parts may belong to the category.
+        """
+        contributions = self._category_contributions()
+
+        # The sum must follow the join: summing whole transactions over joined parts counts a
+        # transaction once per part
+        amount = (
+            Transaction.settled_amount
+            if filters.category_id is None
+            else contributions.c.settled_amount
+        )
+
         query = (
             select(
                 Transaction.settled_currency_code,
                 Transaction.type,
-                func.sum(Transaction.settled_amount),
+                func.sum(amount),
             )
             .group_by(Transaction.settled_currency_code, Transaction.type)
             .where(Transaction.user_id == user_id)
@@ -107,7 +124,13 @@ class TransactionRepository:
         query = self._apply_filters(query, filters)
 
         if filters.category_id is not None:
-            query = query.where(Transaction.category_id == filters.category_id)
+            query = query.join(
+                contributions, contributions.c.transaction_id == Transaction.id
+            ).where(
+                contributions.c.category_id.in_(
+                    category_with_subcategories_ids(filters.category_id)
+                )
+            )
 
         if filters.currency_code is not None:
             query = query.where(Transaction.settled_currency_code == filters.currency_code)
@@ -140,7 +163,11 @@ class TransactionRepository:
         query = self._apply_filters(query, filters)
 
         if filters.category_id is not None:
-            query = query.where(contributions.c.category_id == filters.category_id)
+            query = query.where(
+                contributions.c.category_id.in_(
+                    category_with_subcategories_ids(filters.category_id)
+                )
+            )
 
         if filters.currency_code is not None:
             query = query.where(Transaction.settled_currency_code == filters.currency_code)
@@ -161,9 +188,9 @@ class TransactionRepository:
     ) -> dict[int, Decimal]:
         """Money spent against each budget in one query: budget id -> amount.
 
-        A budget acts as a filter over transactions: its currency, category and
-        date range say which of them count. Budgets with no matching expenses are
-        absent from the result and the caller substitutes zero. Overlapping
+        A budget acts as a filter over transactions: its currency, category with its
+        subcategories and date range say which of them count. Budgets with no matching
+        expenses are absent from the result and the caller substitutes zero. Overlapping
         budgets are counted independently — the same transaction may match several.
         """
         if not budget_ids:
@@ -185,12 +212,9 @@ class TransactionRepository:
                     Transaction.date <= Budget.end_date,
                 ),
             )
-            .join(
-                contributions,
-                and_(
-                    contributions.c.transaction_id == Transaction.id,
-                    contributions.c.category_id == Budget.category_id,
-                ),
+            .join(contributions, contributions.c.transaction_id == Transaction.id)
+            .where(
+                contributions.c.category_id.in_(category_with_subcategories_ids(Budget.category_id))
             )
             .where(Budget.user_id == user_id)
             .where(Budget.id.in_(budget_ids))
@@ -251,14 +275,17 @@ class TransactionRepository:
     def _belongs_to_category(self, category_id: int) -> ColumnElement[bool]:
         """A transaction belongs to a category by its own field or through any of its splits.
 
-        EXISTS, not JOIN: two splits pointing at the same category must not
+        The category's subcategories count as the category. EXISTS, not JOIN: two splits
+        pointing at the same category, or at the category and its subcategory, must not
         make the transaction appear twice in the registry.
         """
+        category_ids = category_with_subcategories_ids(category_id)
+
         return or_(
-            Transaction.category_id == category_id,
+            Transaction.category_id.in_(category_ids),
             select(TransactionSplit.id)
             .where(TransactionSplit.transaction_id == Transaction.id)
-            .where(TransactionSplit.category_id == category_id)
+            .where(TransactionSplit.category_id.in_(category_ids))
             .exists(),
         )
 

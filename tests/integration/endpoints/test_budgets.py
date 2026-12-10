@@ -1,3 +1,5 @@
+from decimal import Decimal
+
 import pytest
 from fastapi import status
 from httpx import AsyncClient
@@ -29,6 +31,12 @@ from tests.integration.endpoints.types import (
 )
 
 API_BUDGETS = "/api/v1/budgets"
+
+SUBCATEGORY_NAME = "Subcategory"
+HOUSEHOLD_NAME = "Household"
+PARENT_PART = "30.00"
+SUBCATEGORY_PART = "50.00"
+HOUSEHOLD_PART = "20.00"
 
 
 def budget_payload(
@@ -593,6 +601,58 @@ class TestGetBudgets:
 
         assert body[created_budget["id"]]["spent"] == "2000.00"
         assert body[household_budget.json()["id"]]["spent"] == "500.00"
+
+    async def test_get_budgets_spent_includes_subcategories(
+        self,
+        client: AsyncClient,
+        authenticated_user: AuthenticatedUser,
+        created_budget: BudgetData,
+        created_account: AccountData,
+        active_currency: CurrencyData,
+        created_category: CategoryData,
+    ):
+        """Parts on the budget's category and its subcategory count; the Household part not."""
+        headers = authenticated_user["headers"]
+
+        subcategory = await create_category(
+            client, category_payload(SUBCATEGORY_NAME, parent_id=created_category["id"]), headers
+        )
+        household = await create_category(client, category_payload(name=HOUSEHOLD_NAME), headers)
+
+        await create_transaction(
+            client,
+            transaction_payload(
+                date=created_budget["start_date"],
+                amount=str(
+                    Decimal(PARENT_PART) + Decimal(SUBCATEGORY_PART) + Decimal(HOUSEHOLD_PART)
+                ),
+                transaction_type="EXPENSE",
+                currency_code=active_currency["code"],
+                account_id=created_account["id"],
+                splits=[
+                    split_payload(created_category["id"], PARENT_PART),
+                    split_payload(subcategory["id"], SUBCATEGORY_PART),
+                    split_payload(household["id"], HOUSEHOLD_PART),
+                ],
+            ),
+            headers,
+        )
+
+        response = await client.get(
+            API_BUDGETS,
+            params={
+                "start_date": created_budget["start_date"],
+                "end_date": created_budget["end_date"],
+            },
+            headers=headers,
+        )
+
+        assert response.status_code == status.HTTP_200_OK
+        body = {item["budget"]["id"]: item for item in response.json()["items"]}
+
+        assert Decimal(body[created_budget["id"]]["spent"]) == Decimal(PARENT_PART) + Decimal(
+            SUBCATEGORY_PART
+        )
 
     async def test_get_budgets_pagination_envelope(
         self,
