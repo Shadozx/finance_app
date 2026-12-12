@@ -55,7 +55,7 @@ async def budgets_for_pagination(
 
 
 class TestAdd:
-    async def test_add(
+    async def test_add_persists_budget(
         self,
         budget_repository: BudgetRepository,
         user: User,
@@ -127,7 +127,7 @@ class TestAdd:
 
 
 class TestGetById:
-    async def test_get_by_id(
+    async def test_get_by_id_returns_budget(
         self,
         budget_repository: BudgetRepository,
         budget: Budget,
@@ -138,7 +138,7 @@ class TestGetById:
         assert found.amount == budget.amount
         assert found.user_id == budget.user_id
 
-    async def test_get_by_id_not_found(
+    async def test_get_by_id_unknown_id_returns_none(
         self,
         budget_repository: BudgetRepository,
     ):
@@ -147,7 +147,7 @@ class TestGetById:
 
 
 class TestUpdate:
-    async def test_update(
+    async def test_update_persists_changes(
         self,
         budget_repository: BudgetRepository,
         budget: Budget,
@@ -164,7 +164,7 @@ class TestUpdate:
 
 
 class TestDelete:
-    async def test_delete(
+    async def test_delete_removes_budget(
         self,
         budget_repository: BudgetRepository,
         budget: Budget,
@@ -176,7 +176,7 @@ class TestDelete:
 
 
 class TestGetByPeriod:
-    async def test_budget_fully_inside_period(
+    async def test_get_by_period_budget_with_same_period_returns_budget(
         self,
         budget_repository: BudgetRepository,
         budget: Budget,
@@ -186,7 +186,7 @@ class TestGetByPeriod:
         assert len(result) == 1
         assert result[0].id == budget.id
 
-    async def test_budget_partial_overlap(
+    async def test_get_by_period_budget_crossing_period_boundary_returns_budget(
         self,
         budget_repository: BudgetRepository,
         user: User,
@@ -210,7 +210,7 @@ class TestGetByPeriod:
         july = await budget_repository.get_by_period(user.id, date(2026, 7, 1), date(2026, 7, 31))
         assert crossing.id in {b.id for b in july}
 
-    async def test_budget_outside_period_excluded(
+    async def test_get_by_period_budget_outside_period_returns_empty(
         self,
         budget_repository: BudgetRepository,
         budget: Budget,
@@ -221,7 +221,7 @@ class TestGetByPeriod:
         )
         assert budget.id not in {b.id for b in result}
 
-    async def test_active_on_today_single_point(
+    async def test_get_by_period_one_day_period_inside_budget_returns_budget(
         self,
         budget_repository: BudgetRepository,
         budget: Budget,
@@ -237,7 +237,7 @@ class TestGetByPeriod:
         )
         assert budget.id not in {b.id for b in result_aug}
 
-    async def test_ordered_by_start_date(
+    async def test_get_by_period_orders_by_start_date(
         self,
         budget_repository: BudgetRepository,
         user: User,
@@ -273,7 +273,7 @@ class TestGetByPeriod:
         ids = [b.id for b in result]
         assert ids.index(b_jan.id) < ids.index(b_mar.id)
 
-    async def test_returns_only_own(
+    async def test_get_by_period_returns_only_own(
         self,
         budget_repository: BudgetRepository,
         user_repository: UserRepository,
@@ -305,7 +305,7 @@ class TestGetByPeriod:
         assert len(result) == 1
         assert result[0].id == budget.id
 
-    async def test_empty(
+    async def test_get_by_period_no_budgets_returns_empty(
         self,
         budget_repository: BudgetRepository,
         user: User,
@@ -365,6 +365,97 @@ class TestGetByPeriod:
         )
 
         assert [budget.id for budget in result] == [budget.id for budget in all_budgets[offset:]]
+
+    async def test_get_by_period_first_day_of_budget_returns_budget(
+        self,
+        budget_repository: BudgetRepository,
+        budget: Budget,
+        user: User,
+    ):
+        result = await budget_repository.get_by_period(user.id, date(2026, 7, 1), date(2026, 7, 1))
+        assert budget.id in {b.id for b in result}
+
+    async def test_get_by_period_last_day_of_budget_returns_budget(
+        self,
+        budget_repository: BudgetRepository,
+        budget: Budget,
+        user: User,
+    ):
+        result = await budget_repository.get_by_period(
+            user.id, date(2026, 7, 31), date(2026, 7, 31)
+        )
+        assert budget.id in {b.id for b in result}
+
+    async def test_get_by_period_day_before_budget_start_returns_empty(
+        self,
+        budget_repository: BudgetRepository,
+        budget: Budget,
+        user: User,
+    ):
+        result = await budget_repository.get_by_period(
+            user.id, date(2026, 6, 30), date(2026, 6, 30)
+        )
+        assert budget.id not in {b.id for b in result}
+
+    async def test_get_by_period_day_after_budget_end_returns_empty(
+        self,
+        budget_repository: BudgetRepository,
+        budget: Budget,
+        user: User,
+    ):
+        result = await budget_repository.get_by_period(user.id, date(2026, 8, 1), date(2026, 8, 1))
+        assert budget.id not in {b.id for b in result}
+
+    async def test_get_by_period_one_day_budget_returned_only_for_its_day(
+        self,
+        budget_repository: BudgetRepository,
+        user: User,
+        category: Category,
+        uah_currency: Currency,
+    ):
+        one_day = await budget_repository.add(
+            Budget(
+                amount=Decimal("100.00"),
+                currency_code=uah_currency.code,
+                category_id=category.id,
+                user_id=user.id,
+                start_date=date(2026, 7, 15),
+                end_date=date(2026, 7, 15),
+            )
+        )
+
+        result = await budget_repository.get_by_period(
+            user.id, date(2026, 7, 15), date(2026, 7, 15)
+        )
+        assert one_day.id in {b.id for b in result}
+
+        result_next = await budget_repository.get_by_period(
+            user.id, date(2026, 7, 16), date(2026, 7, 16)
+        )
+        assert one_day.id not in {b.id for b in result_next}
+
+    async def test_get_by_period_budget_wider_than_period_returns_budget(
+        self,
+        budget_repository: BudgetRepository,
+        user: User,
+        category: Category,
+        uah_currency: Currency,
+    ):
+        yearly = await budget_repository.add(
+            Budget(
+                amount=Decimal("50000.00"),
+                currency_code=uah_currency.code,
+                category_id=category.id,
+                user_id=user.id,
+                start_date=date(2026, 1, 1),
+                end_date=date(2026, 12, 31),
+            )
+        )
+
+        result = await budget_repository.get_by_period(
+            user.id, date(2026, 5, 10), date(2026, 5, 17)
+        )
+        assert yearly.id in {b.id for b in result}
 
 
 class TestFindSameBudget:
@@ -488,96 +579,3 @@ class TestFindSameBudget:
         )
 
         assert found is None
-
-
-class TestGetByPeriodEdges:
-    async def test_active_on_first_day_of_budget(
-        self,
-        budget_repository: BudgetRepository,
-        budget: Budget,
-        user: User,
-    ):
-        result = await budget_repository.get_by_period(user.id, date(2026, 7, 1), date(2026, 7, 1))
-        assert budget.id in {b.id for b in result}
-
-    async def test_active_on_last_day_of_budget(
-        self,
-        budget_repository: BudgetRepository,
-        budget: Budget,
-        user: User,
-    ):
-        result = await budget_repository.get_by_period(
-            user.id, date(2026, 7, 31), date(2026, 7, 31)
-        )
-        assert budget.id in {b.id for b in result}
-
-    async def test_not_active_day_before_start(
-        self,
-        budget_repository: BudgetRepository,
-        budget: Budget,
-        user: User,
-    ):
-        result = await budget_repository.get_by_period(
-            user.id, date(2026, 6, 30), date(2026, 6, 30)
-        )
-        assert budget.id not in {b.id for b in result}
-
-    async def test_not_active_day_after_end(
-        self,
-        budget_repository: BudgetRepository,
-        budget: Budget,
-        user: User,
-    ):
-        result = await budget_repository.get_by_period(user.id, date(2026, 8, 1), date(2026, 8, 1))
-        assert budget.id not in {b.id for b in result}
-
-    async def test_single_day_budget(
-        self,
-        budget_repository: BudgetRepository,
-        user: User,
-        category: Category,
-        uah_currency: Currency,
-    ):
-        one_day = await budget_repository.add(
-            Budget(
-                amount=Decimal("100.00"),
-                currency_code=uah_currency.code,
-                category_id=category.id,
-                user_id=user.id,
-                start_date=date(2026, 7, 15),
-                end_date=date(2026, 7, 15),
-            )
-        )
-
-        result = await budget_repository.get_by_period(
-            user.id, date(2026, 7, 15), date(2026, 7, 15)
-        )
-        assert one_day.id in {b.id for b in result}
-
-        result_next = await budget_repository.get_by_period(
-            user.id, date(2026, 7, 16), date(2026, 7, 16)
-        )
-        assert one_day.id not in {b.id for b in result_next}
-
-    async def test_budget_wider_than_search_period(
-        self,
-        budget_repository: BudgetRepository,
-        user: User,
-        category: Category,
-        uah_currency: Currency,
-    ):
-        yearly = await budget_repository.add(
-            Budget(
-                amount=Decimal("50000.00"),
-                currency_code=uah_currency.code,
-                category_id=category.id,
-                user_id=user.id,
-                start_date=date(2026, 1, 1),
-                end_date=date(2026, 12, 31),
-            )
-        )
-
-        result = await budget_repository.get_by_period(
-            user.id, date(2026, 5, 10), date(2026, 5, 17)
-        )
-        assert yearly.id in {b.id for b in result}
