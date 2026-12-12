@@ -38,6 +38,7 @@ REFRESH_GENERATION_REVISION = "e15e6b228c4b"
 PASSWORD_VERSION_REVISION = "e6dbc97b18b9"
 USERNAME_CASE_REVISION = "3a435a909cd2"
 CATEGORY_PARENT_REVISION = "744cae7a880f"
+BUDGET_SUBCATEGORIES_REVISION = "2714efbb43ab"
 
 USERNAME = "TestUser"
 USERNAME_OTHER_CASE = USERNAME.lower()
@@ -47,6 +48,11 @@ OWN_PARENT_CONSTRAINT = "check_category_not_own_parent"
 CATEGORY_NAME = "Food"
 OTHER_CATEGORY_NAME = "Transport"
 USERNAME_INDEX = "uq_users_username_lower"
+OLD_BUDGET_CONSTRAINT = "uq_budget_user_category_currency_period"
+BUDGET_CONSTRAINT = "uq_budget_user_category_currency_period_subcategories"
+BUDGET_AMOUNT = Decimal("5000.00")
+BUDGET_START = date(2026, 1, 1)
+BUDGET_END = date(2026, 1, 31)
 
 # Every user_sessions column that exists before the refresh generation is added
 USER_SESSION_COLUMNS_BEFORE_REFRESH_GENERATION = (
@@ -57,6 +63,12 @@ USER_SESSION_COLUMNS_BEFORE_REFRESH_GENERATION = (
 # Every users column that exists before the password version is added
 USER_COLUMNS_BEFORE_PASSWORD_VERSION = (
     "id, username, email, hashed_password, created_at, password_changed_at"
+)
+
+# Every budgets column that exists before include_subcategories is added
+BUDGET_COLUMNS_BEFORE_SUBCATEGORIES = (
+    "id, name, amount, currency_code, user_id, category_id, start_date, end_date,"
+    " created_at, updated_at"
 )
 
 
@@ -266,6 +278,38 @@ class TestDataMigrations:
             " VALUES (:name, 'ANY', :user_id, now(), now()) RETURNING id",
             name=name,
             user_id=user_id,
+        )
+
+    async def insert_budget(
+        self,
+        engine: AsyncEngine,
+        user_id: int,
+        category_id: int,
+        *,
+        include_subcategories: bool | None = None,
+    ) -> int:
+        """Leaves include_subcategories out of the statement when it is not given."""
+
+        include_subcategories_column = (
+            "" if include_subcategories is None else ", include_subcategories"
+        )
+        include_subcategories_value = (
+            "" if include_subcategories is None else ", :include_subcategories"
+        )
+
+        return await insert(
+            engine,
+            "INSERT INTO budgets (amount, currency_code, user_id, category_id, start_date,"
+            f" end_date, created_at, updated_at{include_subcategories_column})"
+            " VALUES (:amount, :currency_code, :user_id, :category_id, :start_date,"
+            f" :end_date, now(), now(){include_subcategories_value}) RETURNING id",
+            amount=BUDGET_AMOUNT,
+            currency_code=CURRENCY_CODE,
+            user_id=user_id,
+            category_id=category_id,
+            start_date=BUDGET_START,
+            end_date=BUDGET_END,
+            include_subcategories=include_subcategories,
         )
 
     async def insert_category(self, engine: AsyncEngine, user_id: int) -> int:
@@ -1028,3 +1072,129 @@ class TestDataMigrations:
         assert row.categories == 1
         assert row.parent_columns == 0
         assert not await constraint_exists(migrations_engine, OWN_PARENT_CONSTRAINT)
+
+    async def test_budget_subcategories_upgrade_backfills_true_and_keeps_other_columns(
+        self,
+        migrations_engine: AsyncEngine,
+        alembic_config: Config,
+    ):
+        await upgrade(migrations_engine, alembic_config, before(BUDGET_SUBCATEGORIES_REVISION))
+        user_id = await self.insert_user_named(migrations_engine, USERNAME)
+        category_id = await self.insert_category_named(migrations_engine, user_id, CATEGORY_NAME)
+        await self.insert_budget(migrations_engine, user_id, category_id)
+        select_columns = f"SELECT {BUDGET_COLUMNS_BEFORE_SUBCATEGORIES}"
+        seeded_budget = await fetch_row(migrations_engine, f"{select_columns} FROM budgets")
+
+        await upgrade(migrations_engine, alembic_config, BUDGET_SUBCATEGORIES_REVISION)
+
+        migrated_budget = await fetch_row(
+            migrations_engine, f"{select_columns}, include_subcategories FROM budgets"
+        )
+        assert migrated_budget.include_subcategories is True
+        assert tuple(migrated_budget)[:-1] == tuple(seeded_budget)
+
+    async def test_budget_subcategories_upgrade_null_include_subcategories_raises_integrity_error(
+        self,
+        migrations_engine: AsyncEngine,
+        alembic_config: Config,
+    ):
+        await upgrade(migrations_engine, alembic_config, BUDGET_SUBCATEGORIES_REVISION)
+        user_id = await self.insert_user_named(migrations_engine, USERNAME)
+        category_id = await self.insert_category_named(migrations_engine, user_id, CATEGORY_NAME)
+
+        with pytest.raises(IntegrityError, match="include_subcategories"):
+            await self.insert_budget(migrations_engine, user_id, category_id)
+
+    async def test_budget_subcategories_upgrade_replaces_unique_constraint(
+        self,
+        migrations_engine: AsyncEngine,
+        alembic_config: Config,
+    ):
+        await upgrade(migrations_engine, alembic_config, BUDGET_SUBCATEGORIES_REVISION)
+
+        assert not await constraint_exists(migrations_engine, OLD_BUDGET_CONSTRAINT)
+        assert await constraint_exists(migrations_engine, BUDGET_CONSTRAINT)
+
+    async def test_budget_subcategories_upgrade_true_and_false_budgets_allowed(
+        self,
+        migrations_engine: AsyncEngine,
+        alembic_config: Config,
+    ):
+        await upgrade(migrations_engine, alembic_config, BUDGET_SUBCATEGORIES_REVISION)
+        user_id = await self.insert_user_named(migrations_engine, USERNAME)
+        category_id = await self.insert_category_named(migrations_engine, user_id, CATEGORY_NAME)
+
+        await self.insert_budget(
+            migrations_engine, user_id, category_id, include_subcategories=True
+        )
+        await self.insert_budget(
+            migrations_engine, user_id, category_id, include_subcategories=False
+        )
+
+        row = await fetch_row(migrations_engine, "SELECT count(*) AS budgets FROM budgets")
+        assert row.budgets == 2
+
+    async def test_budget_subcategories_upgrade_same_include_subcategories_raises_integrity_error(
+        self,
+        migrations_engine: AsyncEngine,
+        alembic_config: Config,
+    ):
+        await upgrade(migrations_engine, alembic_config, BUDGET_SUBCATEGORIES_REVISION)
+        user_id = await self.insert_user_named(migrations_engine, USERNAME)
+        category_id = await self.insert_category_named(migrations_engine, user_id, CATEGORY_NAME)
+        await self.insert_budget(
+            migrations_engine, user_id, category_id, include_subcategories=False
+        )
+
+        with pytest.raises(IntegrityError, match=BUDGET_CONSTRAINT):
+            await self.insert_budget(
+                migrations_engine, user_id, category_id, include_subcategories=False
+            )
+
+    async def test_budget_subcategories_downgrade_removes_column_and_restores_old_constraint(
+        self,
+        migrations_engine: AsyncEngine,
+        alembic_config: Config,
+    ):
+        await upgrade(migrations_engine, alembic_config, BUDGET_SUBCATEGORIES_REVISION)
+        user_id = await self.insert_user_named(migrations_engine, USERNAME)
+        category_id = await self.insert_category_named(migrations_engine, user_id, CATEGORY_NAME)
+        await self.insert_budget(
+            migrations_engine, user_id, category_id, include_subcategories=False
+        )
+
+        await downgrade(migrations_engine, alembic_config, before(BUDGET_SUBCATEGORIES_REVISION))
+
+        row = await fetch_row(
+            migrations_engine,
+            "SELECT (SELECT count(*) FROM budgets) AS budgets,"
+            " (SELECT count(*) FROM information_schema.columns"
+            "  WHERE table_name = 'budgets' AND column_name = 'include_subcategories')"
+            " AS include_subcategories_columns",
+        )
+        assert row.budgets == 1
+        assert row.include_subcategories_columns == 0
+        assert not await constraint_exists(migrations_engine, BUDGET_CONSTRAINT)
+        assert await constraint_exists(migrations_engine, OLD_BUDGET_CONSTRAINT)
+
+    async def test_budget_subcategories_downgrade_true_and_false_budgets_raises_integrity_error(
+        self,
+        migrations_engine: AsyncEngine,
+        alembic_config: Config,
+    ):
+        await upgrade(migrations_engine, alembic_config, BUDGET_SUBCATEGORIES_REVISION)
+        user_id = await self.insert_user_named(migrations_engine, USERNAME)
+        category_id = await self.insert_category_named(migrations_engine, user_id, CATEGORY_NAME)
+        await self.insert_budget(
+            migrations_engine, user_id, category_id, include_subcategories=True
+        )
+        await self.insert_budget(
+            migrations_engine, user_id, category_id, include_subcategories=False
+        )
+
+        with pytest.raises(IntegrityError, match=OLD_BUDGET_CONSTRAINT):
+            await downgrade(
+                migrations_engine, alembic_config, before(BUDGET_SUBCATEGORIES_REVISION)
+            )
+
+        assert await constraint_exists(migrations_engine, BUDGET_CONSTRAINT)

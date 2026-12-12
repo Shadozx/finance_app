@@ -72,6 +72,7 @@ class BudgetData(TypedDict):
     category_id: int
     start_date: str
     end_date: str
+    include_subcategories: bool
     created_at: str
     updated_at: str
 

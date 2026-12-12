@@ -185,6 +185,48 @@ class TestBudgetCreate:
                 end_date=date(2025, 1, 1),
             )
 
+    def test_include_subcategories_not_given_defaults_to_true(self):
+        b = BudgetCreate(
+            amount=Decimal("5000.00"),
+            currency_code="USD",
+            category_id=1,
+            start_date=date(2026, 7, 1),
+            end_date=date(2026, 7, 31),
+        )
+        assert b.include_subcategories is True
+
+    def test_include_subcategories_false_accepted(self):
+        b = BudgetCreate(
+            amount=Decimal("5000.00"),
+            currency_code="USD",
+            category_id=1,
+            start_date=date(2026, 7, 1),
+            end_date=date(2026, 7, 31),
+            include_subcategories=False,
+        )
+        assert b.include_subcategories is False
+
+    @pytest.mark.parametrize(
+        "include_subcategories",
+        [
+            pytest.param("false", id="string"),
+            pytest.param(1, id="number"),
+            pytest.param(None, id="null"),
+        ],
+    )
+    def test_include_subcategories_not_bool_raises_validation_error(
+        self, include_subcategories: object
+    ):
+        with pytest.raises(ValidationError):
+            BudgetCreate(
+                amount=Decimal("5000.00"),
+                currency_code="USD",
+                category_id=1,
+                start_date=date(2026, 7, 1),
+                end_date=date(2026, 7, 31),
+                include_subcategories=include_subcategories,
+            )
+
 
 class TestBudgetFilters:
     def test_empty_is_valid(self):

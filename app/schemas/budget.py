@@ -4,6 +4,7 @@ from decimal import Decimal
 from pydantic import (
     BaseModel,
     ConfigDict,
+    StrictBool,
     ValidationInfo,
     field_serializer,
     field_validator,
@@ -33,6 +34,8 @@ class BudgetCreate(BaseModel):
     start_date: date
 
     end_date: date
+
+    include_subcategories: StrictBool = True
 
     @field_validator("name")
     @classmethod
@@ -84,6 +87,8 @@ class BudgetResponse(BaseModel):
     start_date: date
 
     end_date: date
+
+    include_subcategories: bool
 
     created_at: datetime
 

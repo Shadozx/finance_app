@@ -108,6 +108,8 @@ def make_budget(**kwargs) -> Budget:
     kwargs.setdefault("category_id", 1)
     kwargs.setdefault("start_date", date(2026, 7, 1))
     kwargs.setdefault("end_date", date(2026, 7, 31))
+    # The model default applies only on insert, and these budgets never reach the database
+    kwargs.setdefault("include_subcategories", True)
     kwargs.setdefault("user_id", 1)
     kwargs.setdefault("created_at", datetime.now(UTC))
     kwargs.setdefault("updated_at", datetime.now(UTC))

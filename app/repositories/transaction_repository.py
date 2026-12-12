@@ -188,8 +188,9 @@ class TransactionRepository:
     ) -> dict[int, Decimal]:
         """Money spent against each budget in one query: budget id -> amount.
 
-        A budget acts as a filter over transactions: its currency, category with its
-        subcategories and date range say which of them count. Budgets with no matching
+        A budget acts as a filter over transactions: its currency, category and date range
+        say which of them count. The category brings its subcategories along only when
+        the budget includes them; otherwise the category alone counts. Budgets with no matching
         expenses are absent from the result and the caller substitutes zero. Overlapping
         budgets are counted independently — the same transaction may match several.
         """
@@ -214,7 +215,15 @@ class TransactionRepository:
             )
             .join(contributions, contributions.c.transaction_id == Transaction.id)
             .where(
-                contributions.c.category_id.in_(category_with_subcategories_ids(Budget.category_id))
+                or_(
+                    contributions.c.category_id == Budget.category_id,
+                    and_(
+                        Budget.include_subcategories,
+                        contributions.c.category_id.in_(
+                            category_with_subcategories_ids(Budget.category_id)
+                        ),
+                    ),
+                )
             )
             .where(Budget.user_id == user_id)
             .where(Budget.id.in_(budget_ids))

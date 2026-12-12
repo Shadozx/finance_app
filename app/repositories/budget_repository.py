@@ -68,6 +68,8 @@ class BudgetRepository:
         currency_code: str,
         start_date: date,
         end_date: date,
+        *,
+        include_subcategories: bool,
     ) -> Budget | None:
         return (
             await self.session.execute(
@@ -77,5 +79,6 @@ class BudgetRepository:
                 .where(Budget.currency_code == currency_code)
                 .where(Budget.start_date == start_date)
                 .where(Budget.end_date == end_date)
+                .where(Budget.include_subcategories == include_subcategories)
             )
         ).scalar_one_or_none()

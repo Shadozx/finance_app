@@ -2665,6 +2665,26 @@ class TestGetSpentByBudgets:
             )
         )
 
+    @pytest.fixture
+    async def budget_without_subcategories(
+        self,
+        budget_repository: BudgetRepository,
+        budget: Budget,
+    ):
+        """Same category, currency and period as `budget`, counting the category alone."""
+        return await budget_repository.add(
+            Budget(
+                name="Food July without subcategories",
+                amount=budget.amount,
+                currency_code=budget.currency_code,
+                category_id=budget.category_id,
+                user_id=budget.user_id,
+                start_date=budget.start_date,
+                end_date=budget.end_date,
+                include_subcategories=False,
+            )
+        )
+
     async def test_get_spent_by_budgets_sums_budget_expenses(
         self,
         transaction_repository: TransactionRepository,
@@ -3421,6 +3441,94 @@ class TestGetSpentByBudgets:
         spent = await transaction_repository.get_spent_by_budgets(user.id, [budget.id])
 
         assert spent == {budget.id: PARENT_PART + SUBCATEGORY_PART}
+
+    async def test_get_spent_by_budgets_without_subcategories_skips_subcategory_expense(
+        self,
+        transaction_repository: TransactionRepository,
+        user: User,
+        uah_account: Account,
+        subcategory: Category,
+        budget_without_subcategories: Budget,
+    ):
+        await add_expense(transaction_repository, uah_account, subcategory.id, SUBCATEGORY_EXPENSE)
+
+        spent = await transaction_repository.get_spent_by_budgets(
+            user.id, [budget_without_subcategories.id]
+        )
+
+        assert spent == {}
+
+    async def test_get_spent_by_budgets_without_subcategories_counts_own_expense(
+        self,
+        transaction_repository: TransactionRepository,
+        user: User,
+        uah_account: Account,
+        category: Category,
+        subcategory: Category,
+        budget_without_subcategories: Budget,
+    ):
+        await add_expense(transaction_repository, uah_account, category.id, PARENT_EXPENSE)
+        await add_expense(transaction_repository, uah_account, subcategory.id, SUBCATEGORY_EXPENSE)
+
+        spent = await transaction_repository.get_spent_by_budgets(
+            user.id, [budget_without_subcategories.id]
+        )
+
+        assert spent == {budget_without_subcategories.id: PARENT_EXPENSE}
+
+    async def test_get_spent_by_budgets_without_subcategories_skips_archived_subcategory_expense(
+        self,
+        transaction_repository: TransactionRepository,
+        user: User,
+        uah_account: Account,
+        archived_subcategory: Category,
+        budget_without_subcategories: Budget,
+    ):
+        await add_expense(
+            transaction_repository, uah_account, archived_subcategory.id, SUBCATEGORY_EXPENSE
+        )
+
+        spent = await transaction_repository.get_spent_by_budgets(
+            user.id, [budget_without_subcategories.id]
+        )
+
+        assert spent == {}
+
+    async def test_get_spent_by_budgets_without_subcategories_counts_only_own_split_part(
+        self,
+        transaction_repository: TransactionRepository,
+        user: User,
+        split_expense: Transaction,
+        budget_without_subcategories: Budget,
+    ):
+        spent = await transaction_repository.get_spent_by_budgets(
+            user.id, [budget_without_subcategories.id]
+        )
+
+        assert spent == {budget_without_subcategories.id: PARENT_PART}
+
+    async def test_get_spent_by_budgets_reads_include_subcategories_of_each_budget(
+        self,
+        transaction_repository: TransactionRepository,
+        user: User,
+        uah_account: Account,
+        category: Category,
+        subcategory: Category,
+        budget: Budget,
+        budget_without_subcategories: Budget,
+    ):
+        """Same category and period, different include_subcategories: different sums."""
+        await add_expense(transaction_repository, uah_account, category.id, PARENT_EXPENSE)
+        await add_expense(transaction_repository, uah_account, subcategory.id, SUBCATEGORY_EXPENSE)
+
+        spent = await transaction_repository.get_spent_by_budgets(
+            user.id, [budget.id, budget_without_subcategories.id]
+        )
+
+        assert spent == {
+            budget.id: PARENT_EXPENSE + SUBCATEGORY_EXPENSE,
+            budget_without_subcategories.id: PARENT_EXPENSE,
+        }
 
 
 class TestGetBalance:

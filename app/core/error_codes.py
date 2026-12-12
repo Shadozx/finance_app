@@ -25,6 +25,7 @@ class FieldErrorCode(StrEnum):
     MUST_MATCH = "must_match"
     NOT_ALLOWED = "not_allowed"
     MISSING = "missing"
+    BOOL_TYPE = "bool_type"
     STRING_TOO_SHORT = "string_too_short"
     STRING_TOO_LONG = "string_too_long"
     STRING_PATTERN_MISMATCH = "string_pattern_mismatch"
