@@ -1,10 +1,14 @@
-from datetime import date
+from datetime import date, timedelta
 from decimal import Decimal
 
 import pytest
 
 from app.models import Budget, Category, CategoryType, Currency, User
-from app.repositories import BudgetRepository, UserRepository
+from app.repositories import BudgetRepository, CategoryRepository, UserRepository
+
+# Moves one date of the budget's period to tell which of them the lookup compares
+ONE_DAY = timedelta(days=1)
+NO_SHIFT = timedelta(0)
 
 
 @pytest.fixture
@@ -364,101 +368,70 @@ class TestGetByPeriod:
 
 
 class TestFindSameBudget:
-    async def test_finds_exact_match(
+    async def test_find_same_budget_same_key_fields_returns_budget(
         self,
         budget_repository: BudgetRepository,
         budget: Budget,
-        user: User,
-        category: Category,
-        uah_currency: Currency,
     ):
-        candidate = Budget(
-            amount=Decimal("999.00"),
-            currency_code=uah_currency.code,
-            category_id=category.id,
-            user_id=user.id,
-            start_date=date(2026, 7, 1),
-            end_date=date(2026, 7, 31),
-            include_subcategories=budget.include_subcategories,
-        )
-
         found = await budget_repository.find_same_budget(
-            user.id,
-            candidate.category_id,
-            candidate.currency_code,
-            candidate.start_date,
-            candidate.end_date,
-            include_subcategories=candidate.include_subcategories,
+            budget.user_id,
+            budget.category_id,
+            budget.currency_code,
+            budget.start_date,
+            budget.end_date,
+            include_subcategories=budget.include_subcategories,
         )
 
         assert found is not None
         assert found.id == budget.id
 
-    async def test_no_match_different_period(
+    @pytest.mark.parametrize(
+        "start_date_shift, end_date_shift",
+        [
+            pytest.param(ONE_DAY, NO_SHIFT, id="other_start_date"),
+            pytest.param(NO_SHIFT, ONE_DAY, id="other_end_date"),
+        ],
+    )
+    async def test_find_same_budget_other_period_returns_none(
         self,
         budget_repository: BudgetRepository,
         budget: Budget,
-        user: User,
-        category: Category,
-        uah_currency: Currency,
+        start_date_shift: timedelta,
+        end_date_shift: timedelta,
     ):
-        candidate = Budget(
-            amount=Decimal("5000.00"),
-            currency_code=uah_currency.code,
-            category_id=category.id,
-            user_id=user.id,
-            start_date=date(2026, 8, 1),
-            end_date=date(2026, 8, 31),
-            include_subcategories=budget.include_subcategories,
-        )
-
         found = await budget_repository.find_same_budget(
-            user.id,
-            candidate.category_id,
-            candidate.currency_code,
-            candidate.start_date,
-            candidate.end_date,
-            include_subcategories=candidate.include_subcategories,
+            budget.user_id,
+            budget.category_id,
+            budget.currency_code,
+            budget.start_date + start_date_shift,
+            budget.end_date + end_date_shift,
+            include_subcategories=budget.include_subcategories,
         )
 
         assert found is None
 
-    async def test_no_match_different_currency(
+    async def test_find_same_budget_other_currency_returns_none(
         self,
         budget_repository: BudgetRepository,
         budget: Budget,
-        user: User,
-        category: Category,
         usd_currency: Currency,
     ):
-        candidate = Budget(
-            amount=Decimal("5000.00"),
-            currency_code=usd_currency.code,
-            category_id=category.id,
-            user_id=user.id,
-            start_date=date(2026, 7, 1),
-            end_date=date(2026, 7, 31),
-            include_subcategories=budget.include_subcategories,
-        )
-
         found = await budget_repository.find_same_budget(
-            user.id,
-            candidate.category_id,
-            candidate.currency_code,
-            candidate.start_date,
-            candidate.end_date,
-            include_subcategories=candidate.include_subcategories,
+            budget.user_id,
+            budget.category_id,
+            usd_currency.code,
+            budget.start_date,
+            budget.end_date,
+            include_subcategories=budget.include_subcategories,
         )
 
         assert found is None
 
-    async def test_no_match_other_user(
+    async def test_find_same_budget_other_user_returns_none(
         self,
         budget_repository: BudgetRepository,
         user_repository: UserRepository,
         budget: Budget,
-        category: Category,
-        uah_currency: Currency,
     ):
         other_user = await user_repository.add(
             User(
@@ -467,24 +440,53 @@ class TestFindSameBudget:
                 hashed_password="hashed",
             )
         )
-        candidate = Budget(
-            amount=Decimal("5000.00"),
-            currency_code=uah_currency.code,
-            category_id=category.id,
-            user_id=other_user.id,
-            start_date=date(2026, 7, 1),
-            end_date=date(2026, 7, 31),
-            include_subcategories=budget.include_subcategories,
-        )
 
         found = await budget_repository.find_same_budget(
             other_user.id,
-            candidate.category_id,
-            candidate.currency_code,
-            candidate.start_date,
-            candidate.end_date,
-            include_subcategories=candidate.include_subcategories,
+            budget.category_id,
+            budget.currency_code,
+            budget.start_date,
+            budget.end_date,
+            include_subcategories=budget.include_subcategories,
         )
+
+        assert found is None
+
+    async def test_find_same_budget_other_category_returns_none(
+        self,
+        budget_repository: BudgetRepository,
+        category_repository: CategoryRepository,
+        budget: Budget,
+    ):
+        other_category = await category_repository.add(
+            Category(type=CategoryType.ANY, name="Transport", user_id=budget.user_id)
+        )
+
+        found = await budget_repository.find_same_budget(
+            budget.user_id,
+            other_category.id,
+            budget.currency_code,
+            budget.start_date,
+            budget.end_date,
+            include_subcategories=budget.include_subcategories,
+        )
+
+        assert found is None
+
+    async def test_find_same_budget_other_include_subcategories_returns_none(
+        self,
+        budget_repository: BudgetRepository,
+        budget: Budget,
+    ):
+        found = await budget_repository.find_same_budget(
+            budget.user_id,
+            budget.category_id,
+            budget.currency_code,
+            budget.start_date,
+            budget.end_date,
+            include_subcategories=not budget.include_subcategories,
+        )
+
         assert found is None
 
 
@@ -579,67 +581,3 @@ class TestGetByPeriodEdges:
             user.id, date(2026, 5, 10), date(2026, 5, 17)
         )
         assert yearly.id in {b.id for b in result}
-
-
-class TestFindSameBudgetKeyFields:
-    async def test_no_match_different_category(
-        self,
-        budget_repository: BudgetRepository,
-        category_repository,
-        budget: Budget,
-        user: User,
-        uah_currency: Currency,
-    ):
-        other_category = await category_repository.add(
-            Category(type=CategoryType.ANY, name="Transport", user_id=user.id)
-        )
-
-        candidate = Budget(
-            amount=Decimal("5000.00"),
-            currency_code=uah_currency.code,
-            category_id=other_category.id,
-            user_id=user.id,
-            start_date=date(2026, 7, 1),
-            end_date=date(2026, 7, 31),
-            include_subcategories=budget.include_subcategories,
-        )
-
-        found = await budget_repository.find_same_budget(
-            user.id,
-            candidate.category_id,
-            candidate.currency_code,
-            candidate.start_date,
-            candidate.end_date,
-            include_subcategories=candidate.include_subcategories,
-        )
-
-        assert found is None
-
-    async def test_no_match_different_include_subcategories(
-        self,
-        budget_repository: BudgetRepository,
-        budget: Budget,
-        user: User,
-        category: Category,
-        uah_currency: Currency,
-    ):
-        candidate = Budget(
-            amount=Decimal("5000.00"),
-            currency_code=uah_currency.code,
-            category_id=category.id,
-            user_id=user.id,
-            start_date=date(2026, 7, 1),
-            end_date=date(2026, 7, 31),
-            include_subcategories=not budget.include_subcategories,
-        )
-
-        found = await budget_repository.find_same_budget(
-            user.id,
-            candidate.category_id,
-            candidate.currency_code,
-            candidate.start_date,
-            candidate.end_date,
-            include_subcategories=candidate.include_subcategories,
-        )
-
-        assert found is None
