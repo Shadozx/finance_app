@@ -26,6 +26,7 @@ from app.repositories import (
     UserRepository,
 )
 from app.schemas import CategoryStatisticsFilters, StatisticsFilters, TransactionFilters
+from tests.integration.helpers import UNKNOWN_ID
 from tests.integration.repositories.helpers import make_transaction
 
 # The period of TestGetSpentByBudgets.budget, so one expense serves every aggregation
@@ -188,7 +189,7 @@ class TestGetById:
         self,
         transaction_repository: TransactionRepository,
     ):
-        found_transaction = await transaction_repository.get_by_id(999)
+        found_transaction = await transaction_repository.get_by_id(UNKNOWN_ID)
 
         assert found_transaction is None
 

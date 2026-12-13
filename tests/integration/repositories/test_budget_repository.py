@@ -5,6 +5,7 @@ import pytest
 
 from app.models import Budget, Category, CategoryType, Currency, User
 from app.repositories import BudgetRepository, CategoryRepository, UserRepository
+from tests.integration.helpers import UNKNOWN_ID
 
 # Moves one date of the budget's period to tell which of them the lookup compares
 ONE_DAY = timedelta(days=1)
@@ -142,7 +143,7 @@ class TestGetById:
         self,
         budget_repository: BudgetRepository,
     ):
-        found = await budget_repository.get_by_id(999)
+        found = await budget_repository.get_by_id(UNKNOWN_ID)
         assert found is None
 
 

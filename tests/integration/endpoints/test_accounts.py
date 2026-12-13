@@ -9,7 +9,6 @@ from tests.integration.endpoints.helpers import (
     MIN_BALANCE_VALUE,
     OVER_MAX_AMOUNT_VALUE,
     UNDER_MIN_BALANCE_VALUE,
-    UNKNOWN_ID,
     account_payload,
     assert_field_error,
     assert_no_field_errors,
@@ -19,6 +18,7 @@ from tests.integration.endpoints.helpers import (
     transaction_payload,
 )
 from tests.integration.endpoints.types import AccountData, AuthenticatedUser, CurrencyData
+from tests.integration.helpers import UNKNOWN_ID
 
 API_ACCOUNTS = "/api/v1/accounts"
 

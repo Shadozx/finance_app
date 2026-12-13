@@ -6,6 +6,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models import Currency, TransactionTemplate, TransactionType, User
 from app.repositories import TransactionTemplateRepository, UserRepository
+from tests.integration.helpers import UNKNOWN_ID
 
 
 @pytest.fixture
@@ -83,7 +84,7 @@ class TestGetById:
         self,
         transaction_template_repository: TransactionTemplateRepository,
     ):
-        found_template = await transaction_template_repository.get_by_id(999)
+        found_template = await transaction_template_repository.get_by_id(UNKNOWN_ID)
 
         assert found_template is None
 

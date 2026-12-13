@@ -3,6 +3,7 @@ from sqlalchemy.exc import IntegrityError
 
 from app.models import User
 from app.repositories import UserRepository
+from tests.integration.helpers import UNKNOWN_ID
 
 
 class TestAdd:
@@ -65,7 +66,7 @@ class TestGetById:
         assert found_user.email == user.email
 
     async def test_get_by_id_unknown_id_returns_none(self, user_repository: UserRepository):
-        found_user = await user_repository.get_by_id(999)
+        found_user = await user_repository.get_by_id(UNKNOWN_ID)
 
         assert found_user is None
 

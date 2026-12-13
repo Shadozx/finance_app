@@ -7,6 +7,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.models import Account, Currency, User
 from app.repositories import AccountRepository, UserRepository
 from app.schemas import AccountStatus
+from tests.integration.helpers import UNKNOWN_ID
 
 
 @pytest.fixture
@@ -150,7 +151,7 @@ class TestGetById:
         self,
         account_repository: AccountRepository,
     ):
-        found_account = await account_repository.get_by_id(999)
+        found_account = await account_repository.get_by_id(UNKNOWN_ID)
 
         assert found_account is None
 

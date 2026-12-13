@@ -12,7 +12,6 @@ from app.schemas.validators import MAX_NAME_LENGTH
 from app.services.category_service import CATEGORY_OWN_PARENT_MESSAGE
 from app.services.default_categories import DEFAULT_CATEGORIES
 from tests.integration.endpoints.helpers import (
-    UNKNOWN_ID,
     FirstCallGate,
     archive_category,
     assert_field_error,
@@ -24,6 +23,7 @@ from tests.integration.endpoints.helpers import (
     run_second_behind_first,
 )
 from tests.integration.endpoints.types import AuthenticatedUser, CategoryData, CurrencyData
+from tests.integration.helpers import UNKNOWN_ID
 
 API_CATEGORIES = "/api/v1/categories"
 API_AUTH_REGISTER = "/api/v1/auth/register"

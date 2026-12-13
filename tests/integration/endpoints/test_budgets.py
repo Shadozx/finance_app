@@ -12,7 +12,6 @@ from app.schemas.pagination import MAX_PAGE_OFFSET
 from tests.integration.endpoints.helpers import (
     MAX_AMOUNT_VALUE,
     OVER_MAX_AMOUNT_VALUE,
-    UNKNOWN_ID,
     archive_category,
     assert_field_error,
     assert_validation_error,
@@ -29,6 +28,7 @@ from tests.integration.endpoints.types import (
     CategoryData,
     CurrencyData,
 )
+from tests.integration.helpers import UNKNOWN_ID
 
 API_BUDGETS = "/api/v1/budgets"
 

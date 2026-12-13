@@ -11,7 +11,6 @@ from app.schemas.validators import MAX_SPLITS
 from tests.integration.endpoints.helpers import (
     MAX_AMOUNT_VALUE,
     OVER_MAX_AMOUNT_VALUE,
-    UNKNOWN_ID,
     archive_category,
     assert_field_error,
     assert_validation_error,
@@ -27,6 +26,7 @@ from tests.integration.endpoints.types import (
     CurrencyData,
     TransactionTemplateData,
 )
+from tests.integration.helpers import UNKNOWN_ID
 
 API_TRANSACTION_TEMPLATES = "/api/v1/transactions/templates"
 

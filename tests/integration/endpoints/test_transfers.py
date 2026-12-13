@@ -10,7 +10,6 @@ from app.models import Currency
 from tests.integration.endpoints.helpers import (
     MAX_AMOUNT_VALUE,
     OVER_MAX_AMOUNT_VALUE,
-    UNKNOWN_ID,
     account_payload,
     assert_field_error,
     assert_validation_error,
@@ -24,6 +23,7 @@ from tests.integration.endpoints.types import (
     CurrencyData,
     TransferData,
 )
+from tests.integration.helpers import UNKNOWN_ID
 
 API_TRANSFERS = "/api/v1/transfers"
 

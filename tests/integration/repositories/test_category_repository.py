@@ -9,11 +9,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.models import Budget, Category, CategoryType, Currency, TransactionType, User
 from app.repositories import BudgetRepository, CategoryRepository, UserRepository
 from app.schemas import CategoryStatus
+from tests.integration.helpers import UNKNOWN_ID
 
 RENAMED_NAME = "Renamed while locked"
-# Above any id the sequences reach in a run: 999 can belong to a default category by then
-UNKNOWN_CATEGORY_ID = 2_147_483_647
-UNKNOWN_USER_ID = 2_147_483_647
 OTHER_USER_EMAIL = "other@test.com"
 OTHER_USERNAME = "other"
 ARCHIVED_AT = datetime(2026, 3, 15, tzinfo=UTC)
@@ -156,7 +154,7 @@ class TestAdd:
             type=CategoryType.ANY,
             name="Orphan",
             user_id=user.id,
-            parent_id=UNKNOWN_CATEGORY_ID,
+            parent_id=UNKNOWN_ID,
         )
 
         with pytest.raises(IntegrityError):
@@ -220,7 +218,7 @@ class TestGetById:
         assert found_category.name == category.name
 
     async def test_get_by_id_not_found(self, category_repository: CategoryRepository):
-        found_category = await category_repository.get_by_id(999)
+        found_category = await category_repository.get_by_id(UNKNOWN_ID)
 
         assert found_category is None
 
@@ -263,7 +261,7 @@ class TestGetByIdsForUpdate:
         self, category_repository: CategoryRepository, category: Category
     ):
         found_categories = await category_repository.get_by_ids_for_update(
-            {category.id, UNKNOWN_CATEGORY_ID}, category.user_id
+            {category.id, UNKNOWN_ID}, category.user_id
         )
 
         assert [found.id for found in found_categories] == [category.id]
@@ -280,7 +278,7 @@ class TestGetByIdsForUpdate:
     async def test_get_by_ids_for_update_empty_ids_returns_empty_list(
         self, category_repository: CategoryRepository
     ):
-        assert await category_repository.get_by_ids_for_update(set(), UNKNOWN_USER_ID) == []
+        assert await category_repository.get_by_ids_for_update(set(), UNKNOWN_ID) == []
 
 
 class TestGetWithSubcategoriesForUpdate:

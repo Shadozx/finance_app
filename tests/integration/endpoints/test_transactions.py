@@ -12,7 +12,6 @@ from app.schemas.validators import MAX_DATE_RANGE_DAYS, MAX_SPLITS
 from tests.integration.endpoints.helpers import (
     MAX_AMOUNT_VALUE,
     OVER_MAX_AMOUNT_VALUE,
-    UNKNOWN_ID,
     account_payload,
     archive_category,
     assert_field_error,
@@ -33,6 +32,7 @@ from tests.integration.endpoints.types import (
     TransactionData,
     TransferData,
 )
+from tests.integration.helpers import UNKNOWN_ID
 
 API_TRANSACTIONS = "/api/v1/transactions"
 
