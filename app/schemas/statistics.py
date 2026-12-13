@@ -75,12 +75,24 @@ class SummaryResponse(BaseModel):
     currencies: list[CurrencySummary]
 
 
+class SubcategoryAmount(BaseModel):
+    category_id: int
+    category_name: str
+    total: Decimal
+
+    @field_serializer("total")
+    def serialize_money(self, value: Decimal) -> Decimal:
+        return value.quantize(Decimal("0.01"))
+
+
 class CategoryAmount(BaseModel):
     category_id: int | None
     category_name: str | None
     total: Decimal
+    own_total: Decimal
+    subcategories: list[SubcategoryAmount]
 
-    @field_serializer("total")
+    @field_serializer("total", "own_total")
     def serialize_money(self, value: Decimal) -> Decimal:
         return value.quantize(Decimal("0.01"))
 

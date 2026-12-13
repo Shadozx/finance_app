@@ -145,6 +145,7 @@ class TransactionRepository:
         filters: CategoryStatisticsFilters,
     ) -> list[CategorySummaryRow]:
         contributions = self._category_contributions()
+        parent = aliased(Category)
 
         query = (
             select(
@@ -152,10 +153,20 @@ class TransactionRepository:
                 contributions.c.category_id,
                 Category.name,
                 func.sum(contributions.c.settled_amount),
+                parent.id,
+                parent.name,
             )
             .join(contributions, contributions.c.transaction_id == Transaction.id)
             .join(Category, Category.id == contributions.c.category_id, isouter=True)
-            .group_by(Transaction.settled_currency_code, contributions.c.category_id, Category.name)
+            # Outer, so rows of top-level categories and of no category stay
+            .join(parent, parent.id == Category.parent_id, isouter=True)
+            .group_by(
+                Transaction.settled_currency_code,
+                contributions.c.category_id,
+                Category.name,
+                parent.id,
+                parent.name,
+            )
             .where(Transaction.user_id == user_id)
             .where(self._counts_in_totals())
         )
@@ -176,7 +187,12 @@ class TransactionRepository:
 
         return [
             CategorySummaryRow(
-                currency_code=row[0], category_id=row[1], category_name=row[2], total=row[3]
+                currency_code=row[0],
+                category_id=row[1],
+                category_name=row[2],
+                total=row[3],
+                parent_id=row[4],
+                parent_name=row[5],
             )
             for row in rows
         ]

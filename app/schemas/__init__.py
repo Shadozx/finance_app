@@ -25,6 +25,7 @@ from .statistics import (
     CurrencyCategories,
     CurrencySummary,
     StatisticsFilters,
+    SubcategoryAmount,
     SummaryPeriod,
     SummaryResponse,
 )
@@ -84,6 +85,7 @@ __all__ = [
     "PasswordUpdate",
     "RefreshTokenRequest",
     "StatisticsFilters",
+    "SubcategoryAmount",
     "SummaryPeriod",
     "SummaryResponse",
     "TokenResponse",

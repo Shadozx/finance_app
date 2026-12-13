@@ -2644,6 +2644,116 @@ class TestGetByCategory:
             subcategory.id: SUBCATEGORY_PART,
         }
 
+    async def test_get_by_category_subcategory_row_has_parent(
+        self,
+        transaction_repository: TransactionRepository,
+        user: User,
+        uah_account: Account,
+        category: Category,
+        subcategory: Category,
+    ):
+        await add_expense(transaction_repository, uah_account, category.id, PARENT_EXPENSE)
+        await add_expense(transaction_repository, uah_account, subcategory.id, SUBCATEGORY_EXPENSE)
+
+        summary = await transaction_repository.get_by_category(
+            user.id,
+            CategoryStatisticsFilters(
+                type=TransactionType.EXPENSE, start_date=PERIOD_START, end_date=PERIOD_END
+            ),
+        )
+
+        rows = {row.category_id: row for row in summary}
+        assert rows[subcategory.id].parent_id == category.id
+        assert rows[subcategory.id].parent_name == category.name
+
+    async def test_get_by_category_subcategory_only_returns_one_row_with_parent_name(
+        self,
+        transaction_repository: TransactionRepository,
+        user: User,
+        uah_account: Account,
+        category: Category,
+        subcategory: Category,
+    ):
+        """The parent category has no expenses of its own, so only the join names it."""
+        await add_expense(transaction_repository, uah_account, subcategory.id, SUBCATEGORY_EXPENSE)
+
+        summary = await transaction_repository.get_by_category(
+            user.id,
+            CategoryStatisticsFilters(
+                type=TransactionType.EXPENSE, start_date=PERIOD_START, end_date=PERIOD_END
+            ),
+        )
+
+        assert len(summary) == 1
+        assert summary[0].category_id == subcategory.id
+        assert summary[0].parent_id == category.id
+        assert summary[0].parent_name == category.name
+
+    async def test_get_by_category_top_level_category_has_no_parent(
+        self,
+        transaction_repository: TransactionRepository,
+        user: User,
+        uah_account: Account,
+        category: Category,
+    ):
+        await add_expense(transaction_repository, uah_account, category.id, PARENT_EXPENSE)
+
+        summary = await transaction_repository.get_by_category(
+            user.id,
+            CategoryStatisticsFilters(
+                type=TransactionType.EXPENSE, start_date=PERIOD_START, end_date=PERIOD_END
+            ),
+        )
+
+        assert len(summary) == 1
+        assert summary[0].category_id == category.id
+        assert summary[0].parent_id is None
+        assert summary[0].parent_name is None
+
+    async def test_get_by_category_uncategorized_has_no_parent(
+        self,
+        transaction_repository: TransactionRepository,
+        user: User,
+        uah_account: Account,
+    ):
+        await add_expense(transaction_repository, uah_account, None, PARENT_EXPENSE)
+
+        summary = await transaction_repository.get_by_category(
+            user.id,
+            CategoryStatisticsFilters(
+                type=TransactionType.EXPENSE, start_date=PERIOD_START, end_date=PERIOD_END
+            ),
+        )
+
+        assert len(summary) == 1
+        assert summary[0].category_id is None
+        assert summary[0].parent_id is None
+        assert summary[0].parent_name is None
+
+    async def test_get_by_category_archived_subcategory_has_parent(
+        self,
+        transaction_repository: TransactionRepository,
+        user: User,
+        uah_account: Account,
+        category: Category,
+        archived_subcategory: Category,
+    ):
+        await add_expense(
+            transaction_repository, uah_account, archived_subcategory.id, SUBCATEGORY_EXPENSE
+        )
+
+        summary = await transaction_repository.get_by_category(
+            user.id,
+            CategoryStatisticsFilters(
+                type=TransactionType.EXPENSE, start_date=PERIOD_START, end_date=PERIOD_END
+            ),
+        )
+
+        assert len(summary) == 1
+        assert summary[0].category_id == archived_subcategory.id
+        assert summary[0].parent_id == category.id
+        assert summary[0].parent_name == category.name
+
 
 class TestGetSpentByBudgets:
     @pytest.fixture

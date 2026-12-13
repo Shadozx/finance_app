@@ -10,6 +10,7 @@ from app.core import today
 from app.core.error_codes import FieldErrorCode
 from tests.integration.endpoints.helpers import (
     account_payload,
+    archive_category,
     assert_validation_error,
     category_payload,
     create_account,
@@ -36,6 +37,11 @@ HOUSEHOLD_NAME = "Household"
 PARENT_PART = "30.00"
 SUBCATEGORY_PART = "50.00"
 HOUSEHOLD_PART = "20.00"
+PARENT_EXPENSE = "100.00"
+SUBCATEGORY_EXPENSE = "40.00"
+# A category whose period has expenses only in its subcategories
+NO_OWN_TOTAL = "0.00"
+ZERO_AMOUNT = "0.00"
 
 
 @pytest.fixture
@@ -85,6 +91,40 @@ async def second_account(
         client,
         account_payload(name="UAH Account", currency_code=second_currency["code"]),
         authenticated_user["headers"],
+    )
+
+
+@pytest.fixture
+async def subcategory(
+    client: AsyncClient,
+    authenticated_user: AuthenticatedUser,
+    created_category: CategoryData,
+) -> CategoryData:
+    return await create_category(
+        client,
+        category_payload(SUBCATEGORY_NAME, parent_id=created_category["id"]),
+        authenticated_user["headers"],
+    )
+
+
+async def add_expense(
+    client: AsyncClient,
+    headers: dict[str, str],
+    account: AccountData,
+    category_id: int | None,
+    amount: str,
+) -> None:
+    await create_transaction(
+        client,
+        transaction_payload(
+            date=EXPENSE_DATE,
+            amount=amount,
+            transaction_type="EXPENSE",
+            currency_code=account["currency_code"],
+            category_id=category_id,
+            account_id=account["id"],
+        ),
+        headers,
     )
 
 
@@ -1260,7 +1300,7 @@ class TestGetCategories:
         created_category: CategoryData,
         subcategory_with_split_expense: CategoryData,
     ):
-        """The category and its subcategory come as separate rows; Household is left out."""
+        """One row of the category with its subcategory nested in it; Household is left out."""
         response = await client.get(
             API_CATEGORIES,
             params={**PERIOD, "type": "EXPENSE", "category_id": created_category["id"]},
@@ -1271,10 +1311,14 @@ class TestGetCategories:
 
         cats = categories_of(response.json(), active_currency["code"])
 
-        assert {c["category_id"]: Decimal(c["total"]) for c in cats} == {
-            created_category["id"]: Decimal(PARENT_PART),
-            subcategory_with_split_expense["id"]: Decimal(SUBCATEGORY_PART),
-        }
+        assert len(cats) == 1
+        assert cats[0]["category_id"] == created_category["id"]
+        assert Decimal(cats[0]["total"]) == Decimal(PARENT_PART) + Decimal(SUBCATEGORY_PART)
+        assert Decimal(cats[0]["own_total"]) == Decimal(PARENT_PART)
+        assert [
+            (subcategory["category_id"], Decimal(subcategory["total"]))
+            for subcategory in cats[0]["subcategories"]
+        ] == [(subcategory_with_split_expense["id"], Decimal(SUBCATEGORY_PART))]
 
     @pytest.mark.parametrize(
         "filtered, expected_expense",
@@ -1318,3 +1362,224 @@ class TestGetCategories:
 
         assert Decimal(summary["expense"]) == expected_expense
         assert sum(Decimal(c["total"]) for c in cats) == expected_expense
+
+    async def test_get_categories_subcategory_nested_under_parent(
+        self,
+        client: AsyncClient,
+        authenticated_user: AuthenticatedUser,
+        created_account: AccountData,
+        active_currency: CurrencyData,
+        created_category: CategoryData,
+        subcategory: CategoryData,
+    ):
+        headers = authenticated_user["headers"]
+        await add_expense(client, headers, created_account, created_category["id"], PARENT_EXPENSE)
+        await add_expense(client, headers, created_account, subcategory["id"], SUBCATEGORY_EXPENSE)
+
+        response = await client.get(
+            API_CATEGORIES, params={**PERIOD, "type": "EXPENSE"}, headers=headers
+        )
+
+        assert response.status_code == status.HTTP_200_OK
+        assert categories_of(response.json(), active_currency["code"]) == [
+            {
+                "category_id": created_category["id"],
+                "category_name": created_category["name"],
+                "total": str(Decimal(PARENT_EXPENSE) + Decimal(SUBCATEGORY_EXPENSE)),
+                "own_total": PARENT_EXPENSE,
+                "subcategories": [
+                    {
+                        "category_id": subcategory["id"],
+                        "category_name": subcategory["name"],
+                        "total": SUBCATEGORY_EXPENSE,
+                    }
+                ],
+            }
+        ]
+
+    async def test_get_categories_subcategory_only_parent_own_total_zero(
+        self,
+        client: AsyncClient,
+        authenticated_user: AuthenticatedUser,
+        created_account: AccountData,
+        active_currency: CurrencyData,
+        created_category: CategoryData,
+        subcategory: CategoryData,
+    ):
+        headers = authenticated_user["headers"]
+        await add_expense(client, headers, created_account, subcategory["id"], SUBCATEGORY_EXPENSE)
+
+        response = await client.get(
+            API_CATEGORIES, params={**PERIOD, "type": "EXPENSE"}, headers=headers
+        )
+
+        assert response.status_code == status.HTTP_200_OK
+
+        cats = categories_of(response.json(), active_currency["code"])
+
+        assert len(cats) == 1
+        assert cats[0]["category_id"] == created_category["id"]
+        assert cats[0]["category_name"] == created_category["name"]
+        assert cats[0]["own_total"] == NO_OWN_TOTAL
+        assert cats[0]["total"] == SUBCATEGORY_EXPENSE
+        assert cats[0]["subcategories"] == [
+            {
+                "category_id": subcategory["id"],
+                "category_name": subcategory["name"],
+                "total": SUBCATEGORY_EXPENSE,
+            }
+        ]
+
+    async def test_get_categories_without_subcategories_own_total_equals_total(
+        self,
+        client: AsyncClient,
+        authenticated_user: AuthenticatedUser,
+        created_account: AccountData,
+        active_currency: CurrencyData,
+        created_category: CategoryData,
+    ):
+        headers = authenticated_user["headers"]
+        await add_expense(client, headers, created_account, created_category["id"], PARENT_EXPENSE)
+
+        response = await client.get(
+            API_CATEGORIES, params={**PERIOD, "type": "EXPENSE"}, headers=headers
+        )
+
+        assert response.status_code == status.HTTP_200_OK
+
+        cats = categories_of(response.json(), active_currency["code"])
+
+        assert len(cats) == 1
+        assert cats[0]["total"] == PARENT_EXPENSE
+        assert cats[0]["own_total"] == PARENT_EXPENSE
+        assert cats[0]["subcategories"] == []
+
+    async def test_get_categories_uncategorized_own_total_equals_total(
+        self,
+        client: AsyncClient,
+        authenticated_user: AuthenticatedUser,
+        created_account: AccountData,
+        active_currency: CurrencyData,
+    ):
+        headers = authenticated_user["headers"]
+        await add_expense(client, headers, created_account, None, PARENT_EXPENSE)
+
+        response = await client.get(
+            API_CATEGORIES, params={**PERIOD, "type": "EXPENSE"}, headers=headers
+        )
+
+        assert response.status_code == status.HTTP_200_OK
+
+        cats = categories_of(response.json(), active_currency["code"])
+
+        assert len(cats) == 1
+        assert cats[0]["category_id"] is None
+        assert cats[0]["total"] == PARENT_EXPENSE
+        assert cats[0]["own_total"] == PARENT_EXPENSE
+        assert cats[0]["subcategories"] == []
+
+    async def test_get_categories_archived_subcategory_in_subcategories(
+        self,
+        client: AsyncClient,
+        authenticated_user: AuthenticatedUser,
+        created_account: AccountData,
+        active_currency: CurrencyData,
+        created_category: CategoryData,
+        subcategory: CategoryData,
+    ):
+        headers = authenticated_user["headers"]
+        await add_expense(client, headers, created_account, subcategory["id"], SUBCATEGORY_EXPENSE)
+        await archive_category(client, subcategory["id"], headers)
+
+        response = await client.get(
+            API_CATEGORIES, params={**PERIOD, "type": "EXPENSE"}, headers=headers
+        )
+
+        assert response.status_code == status.HTTP_200_OK
+
+        cats = categories_of(response.json(), active_currency["code"])
+
+        assert len(cats) == 1
+        assert cats[0]["category_id"] == created_category["id"]
+        assert [s["category_id"] for s in cats[0]["subcategories"]] == [subcategory["id"]]
+
+    async def test_get_categories_filter_by_subcategory_returns_top_level_row(
+        self,
+        client: AsyncClient,
+        authenticated_user: AuthenticatedUser,
+        active_currency: CurrencyData,
+        subcategory_with_split_expense: CategoryData,
+    ):
+        response = await client.get(
+            API_CATEGORIES,
+            params={
+                **PERIOD,
+                "type": "EXPENSE",
+                "category_id": subcategory_with_split_expense["id"],
+            },
+            headers=authenticated_user["headers"],
+        )
+
+        assert response.status_code == status.HTTP_200_OK
+        assert categories_of(response.json(), active_currency["code"]) == [
+            {
+                "category_id": subcategory_with_split_expense["id"],
+                "category_name": subcategory_with_split_expense["name"],
+                "total": SUBCATEGORY_PART,
+                "own_total": SUBCATEGORY_PART,
+                "subcategories": [],
+            }
+        ]
+
+    async def test_get_categories_top_level_totals_match_summary(
+        self,
+        client: AsyncClient,
+        authenticated_user: AuthenticatedUser,
+        active_currency: CurrencyData,
+        created_category: CategoryData,
+        subcategory_with_split_expense: CategoryData,
+    ):
+        """The subcategory counts inside its parent only, beside the Household row."""
+        headers = authenticated_user["headers"]
+
+        summary_response = await client.get(API_SUMMARY, params=PERIOD, headers=headers)
+        categories_response = await client.get(
+            API_CATEGORIES, params={**PERIOD, "type": "EXPENSE"}, headers=headers
+        )
+
+        assert summary_response.status_code == status.HTTP_200_OK
+        assert categories_response.status_code == status.HTTP_200_OK
+
+        summary = summaries_by_code(summary_response.json())[active_currency["code"]]
+        cats = categories_of(categories_response.json(), active_currency["code"])
+
+        expected_expense = (
+            Decimal(PARENT_PART) + Decimal(SUBCATEGORY_PART) + Decimal(HOUSEHOLD_PART)
+        )
+
+        assert {c["category_name"] for c in cats} == {created_category["name"], HOUSEHOLD_NAME}
+        assert Decimal(summary["expense"]) == expected_expense
+        assert sum(Decimal(c["total"]) for c in cats) == expected_expense
+
+    async def test_get_categories_zero_expense_returns_row(
+        self,
+        client: AsyncClient,
+        authenticated_user: AuthenticatedUser,
+        created_account: AccountData,
+        active_currency: CurrencyData,
+        created_category: CategoryData,
+    ):
+        headers = authenticated_user["headers"]
+        await add_expense(client, headers, created_account, created_category["id"], ZERO_AMOUNT)
+
+        response = await client.get(
+            API_CATEGORIES, params={**PERIOD, "type": "EXPENSE"}, headers=headers
+        )
+
+        assert response.status_code == status.HTTP_200_OK
+
+        cats = categories_of(response.json(), active_currency["code"])
+
+        assert len(cats) == 1
+        assert cats[0]["category_id"] == created_category["id"]
+        assert cats[0]["total"] == ZERO_AMOUNT
