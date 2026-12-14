@@ -12,7 +12,7 @@ from app.core.exceptions import (
     ValidationException,
     ValueExistsException,
 )
-from app.models import Account, Currency, TransactionKind, TransactionType
+from app.models import Account, AccountType, Currency, TransactionKind, TransactionType
 from app.repositories import AccountRepository, CurrencyRepository, TransactionRepository
 from app.schemas import (
     AccountCreate,
@@ -26,12 +26,17 @@ from app.schemas.validators import MAX_AMOUNT
 from app.services import AccountService, validators
 from tests.units.services.helpers import as_persisted, assert_model_fields, make_account
 
+NO_CREDIT_LIMIT = Decimal("0")
+CREDIT_LIMIT = Decimal("5000.00")
+
 
 def to_response(account: Account, balance: Decimal) -> AccountResponse:
     return AccountResponse(
         id=account.id,
         name=account.name,
+        type=account.type,
         currency_code=account.currency_code,
+        credit_limit=account.credit_limit,
         balance=balance,
         archived_at=account.archived_at,
         created_at=account.created_at,
@@ -45,6 +50,7 @@ class TestCreateAccount:
     def data(self, existing_currency: Currency):
         return AccountCreate(
             name="Cash",
+            type=AccountType.CASH,
             currency_code=existing_currency.code,
         )
 
@@ -313,6 +319,35 @@ class TestCreateAccount:
 
         unit_of_work_mock.commit.assert_not_awaited()
 
+    async def test_create_account_passes_type_and_credit_limit(
+        self,
+        account_service: AccountService,
+        account_repo_mock: AccountRepository,
+        currency_repo_mock: CurrencyRepository,
+        existing_currency: Currency,
+    ):
+        user_id = 1
+        data = AccountCreate(
+            name="Credit card",
+            type=AccountType.BANK,
+            currency_code=existing_currency.code,
+            credit_limit=CREDIT_LIMIT,
+        )
+        currency_repo_mock.get_by_code.return_value = existing_currency
+        account_repo_mock.get_by_user_and_name.return_value = None
+        account_repo_mock.add.side_effect = as_persisted
+
+        result = await account_service.create_account(data, user_id)
+
+        assert_model_fields(
+            account_repo_mock.add.call_args[0][0],
+            type=data.type,
+            credit_limit=data.credit_limit,
+            user_id=user_id,
+        )
+        assert result.type == data.type
+        assert result.credit_limit == data.credit_limit
+
 
 class TestGetAccount:
     async def test_get_account_success(
@@ -407,6 +442,7 @@ class TestGetUserAccounts:
             make_account(
                 id=1,
                 name="Monobank",
+                type=AccountType.BANK,
                 currency_code=existing_currency.code,
                 user_id=user_id,
             ),
@@ -579,7 +615,9 @@ class TestGetUserAccounts:
 class TestUpdateAccount:
     @pytest.fixture
     def data(self):
-        return AccountUpdate(name="Renamed Account")
+        return AccountUpdate(
+            name="Renamed Account", type=AccountType.BANK, credit_limit=NO_CREDIT_LIMIT
+        )
 
     async def test_update_account_success(
         self,
@@ -768,6 +806,33 @@ class TestUpdateAccount:
         assert result.name == existing_account.name
 
         account_repo_mock.update.assert_called_once()
+
+    async def test_update_account_changes_type_and_credit_limit(
+        self,
+        account_service: AccountService,
+        account_repo_mock: AccountRepository,
+        transaction_repo_mock: TransactionRepository,
+        existing_account: Account,
+    ):
+        data = AccountUpdate(
+            name=existing_account.name, type=AccountType.OTHER, credit_limit=CREDIT_LIMIT
+        )
+        account_repo_mock.get_by_id.return_value = existing_account
+        account_repo_mock.get_by_user_and_name.return_value = existing_account
+        account_repo_mock.update.side_effect = as_persisted
+        transaction_repo_mock.get_balance.return_value = Decimal("0")
+
+        result = await account_service.update_account(
+            existing_account.id, data, existing_account.user_id
+        )
+
+        assert_model_fields(
+            account_repo_mock.update.call_args[0][0],
+            type=data.type,
+            credit_limit=data.credit_limit,
+        )
+        assert result.type == data.type
+        assert result.credit_limit == data.credit_limit
 
 
 class TestArchiveAccount:

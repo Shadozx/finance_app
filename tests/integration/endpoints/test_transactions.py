@@ -6,7 +6,7 @@ from fastapi import status
 from httpx import AsyncClient
 
 from app.core.error_codes import ErrorCode, FieldErrorCode
-from app.models import CategoryType
+from app.models import AccountType, CategoryType
 from app.schemas.pagination import MAX_RECORD_PAGE_SIZE
 from app.schemas.validators import MAX_DATE_RANGE_DAYS, MAX_SPLITS
 from tests.integration.endpoints.helpers import (
@@ -44,6 +44,7 @@ MAX_WALKED_PAGES = 20
 
 SUBCATEGORY_NAME = "Subcategory"
 SUBCATEGORY_AMOUNT = "40.00"
+CASH_EXPENSE = "100.00"
 PARENT_PART = "30.00"
 SUBCATEGORY_PART = "50.00"
 
@@ -1363,6 +1364,38 @@ class TestCreateTransaction:
 
         assert response.status_code == status.HTTP_401_UNAUTHORIZED
         assert "detail" in response.json()
+
+    async def test_create_transaction_takes_cash_account_below_zero(
+        self,
+        client: AsyncClient,
+        authenticated_user: AuthenticatedUser,
+        active_currency: CurrencyData,
+    ):
+        """No account type blocks a balance below zero, cash included."""
+        headers = authenticated_user["headers"]
+        cash = await create_account(
+            client,
+            account_payload(
+                name="Cash", currency_code=active_currency["code"], account_type=AccountType.CASH
+            ),
+            headers,
+        )
+
+        response = await client.post(
+            API_TRANSACTIONS,
+            json=transaction_payload(
+                amount=CASH_EXPENSE,
+                transaction_type="EXPENSE",
+                currency_code=active_currency["code"],
+                account_id=cash["id"],
+            ),
+            headers=headers,
+        )
+
+        assert response.status_code == status.HTTP_201_CREATED
+
+        account = (await client.get(f"/api/v1/accounts/{cash['id']}", headers=headers)).json()
+        assert account["balance"] == f"-{CASH_EXPENSE}"
 
 
 class TestGetTransactions:

@@ -7,6 +7,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models import (
     Account,
+    AccountType,
     Budget,
     Category,
     CategoryType,
@@ -265,7 +266,10 @@ class TestGetByUser:
 
         other_account = await account_repository.add(
             Account(
-                name="Other user account", currency_code=usd_currency.code, user_id=other_user.id
+                name="Other user account",
+                type=AccountType.BANK,
+                currency_code=usd_currency.code,
+                user_id=other_user.id,
             )
         )
 
@@ -882,6 +886,7 @@ class TestFilters:
         second_account = await account_repository.add(
             Account(
                 name="Second account",
+                type=AccountType.BANK,
                 currency_code=uah_currency.code,
                 user_id=user.id,
             )
@@ -1211,7 +1216,10 @@ class TestGetSummary:
 
         other_account = await account_repository.add(
             Account(
-                name="Other user account", currency_code=uah_currency.code, user_id=other_user.id
+                name="Other user account",
+                type=AccountType.BANK,
+                currency_code=uah_currency.code,
+                user_id=other_user.id,
             )
         )
 
@@ -1871,7 +1879,10 @@ class TestGetByCategory:
 
         other_account = await account_repository.add(
             Account(
-                name="Other user account", currency_code=uah_currency.code, user_id=other_user.id
+                name="Other user account",
+                type=AccountType.BANK,
+                currency_code=uah_currency.code,
+                user_id=other_user.id,
             )
         )
 
@@ -3079,7 +3090,12 @@ class TestGetSpentByBudgets:
             Category(type=CategoryType.ANY, name="Other food", user_id=other_user.id)
         )
         other_account = await account_repository.add(
-            Account(name="Other account", currency_code=uah_currency.code, user_id=other_user.id)
+            Account(
+                name="Other account",
+                type=AccountType.BANK,
+                currency_code=uah_currency.code,
+                user_id=other_user.id,
+            )
         )
         other_budget = await budget_repository.add(
             Budget(
@@ -3930,6 +3946,7 @@ class TestGetBalancesByAccount:
         other_account = await account_repository.add(
             Account(
                 name="Other user account",
+                type=AccountType.BANK,
                 currency_code=uah_currency.code,
                 user_id=other_user.id,
             )

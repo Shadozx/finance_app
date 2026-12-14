@@ -5,6 +5,7 @@ import pytest
 
 from app.models import (
     Account,
+    AccountType,
     Category,
     Currency,
     Transaction,
@@ -448,6 +449,7 @@ class TestOwnership:
         other_account = await account_repository.add(
             Account(
                 name="Other user account",
+                type=AccountType.BANK,
                 currency_code=uah_currency.code,
                 user_id=other_user.id,
             )

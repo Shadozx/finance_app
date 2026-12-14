@@ -4,6 +4,7 @@ from typing import TypeVar
 
 from app.models import (
     Account,
+    AccountType,
     Budget,
     Category,
     CategoryType,
@@ -77,7 +78,10 @@ def make_account(**kwargs) -> Account:
     """Account with all required fields defaulted: tests pass only what they assert on."""
     kwargs.setdefault("id", 1)
     kwargs.setdefault("name", "Cash")
+    kwargs.setdefault("type", AccountType.CASH)
     kwargs.setdefault("currency_code", "UAH")
+    # The column default applies on insert only, and these accounts are never inserted
+    kwargs.setdefault("credit_limit", Decimal("0"))
     kwargs.setdefault("user_id", 1)
     kwargs.setdefault("created_at", datetime.now(UTC))
     kwargs.setdefault("updated_at", datetime.now(UTC))

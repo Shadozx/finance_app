@@ -13,7 +13,7 @@ from sqlalchemy import text, update
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
 from app.core.error_codes import ErrorCode, FieldErrorCode
-from app.models import CategoryType, User
+from app.models import AccountType, CategoryType, User
 from app.schemas.validators import MAX_AMOUNT, MAX_PASSWORD_LENGTH
 from tests.integration.endpoints.types import (
     AccountData,
@@ -49,6 +49,9 @@ MAX_AMOUNT_VALUE = str(MAX_AMOUNT)
 OVER_MAX_AMOUNT_VALUE = str(MAX_AMOUNT + CENT)
 MIN_BALANCE_VALUE = str(-MAX_AMOUNT)
 UNDER_MIN_BALANCE_VALUE = str(-MAX_AMOUNT - CENT)
+
+# The credit limit of an account that has none, as the API serializes it
+NO_CREDIT_LIMIT = "0.00"
 
 # Passes every strength rule, so only the length can reject it
 OVER_MAX_PASSWORD = ("a1" * MAX_PASSWORD_LENGTH)[: MAX_PASSWORD_LENGTH + 1]
@@ -425,8 +428,24 @@ async def create_transaction(
 def account_payload(
     name: str = "Monobank",
     currency_code: str = "USD",
+    *,
+    account_type: AccountType = AccountType.BANK,
+    credit_limit: str | None = None,
 ) -> dict[str, str]:
-    return {"name": name, "currency_code": currency_code}
+    payload = {"name": name, "type": account_type.value, "currency_code": currency_code}
+    if credit_limit is not None:
+        payload["credit_limit"] = credit_limit
+    return payload
+
+
+def account_update_payload(
+    name: str,
+    *,
+    account_type: AccountType = AccountType.BANK,
+    credit_limit: str = NO_CREDIT_LIMIT,
+) -> dict[str, str]:
+    """A whole PUT body: the update replaces the type and the credit limit along with the name."""
+    return {"name": name, "type": account_type.value, "credit_limit": credit_limit}
 
 
 async def create_account(client, payload, headers) -> AccountData:

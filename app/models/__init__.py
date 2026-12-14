@@ -4,6 +4,7 @@ from .category import Category
 from .currency import Currency
 from .enums import (
     USABLE_CATEGORY_TYPES,
+    AccountType,
     CategoryType,
     TransactionKind,
     TransactionType,
@@ -18,6 +19,7 @@ from .user_session import UserSession
 __all__ = [
     "USABLE_CATEGORY_TYPES",
     "Account",
+    "AccountType",
     "Budget",
     "Category",
     "CategoryType",

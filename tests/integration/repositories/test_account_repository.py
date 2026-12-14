@@ -1,13 +1,17 @@
 from datetime import UTC, datetime
+from decimal import Decimal
 
 import pytest
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models import Account, Currency, User
+from app.models import Account, AccountType, Currency, User
 from app.repositories import AccountRepository, UserRepository
 from app.schemas import AccountStatus
 from tests.integration.helpers import UNKNOWN_ID
+
+CREDIT_LIMIT = Decimal("5000.00")
+NO_CREDIT_LIMIT = Decimal("0")
 
 
 @pytest.fixture
@@ -19,6 +23,7 @@ async def account(
     return await account_repository.add(
         Account(
             name="Monobank",
+            type=AccountType.BANK,
             currency_code=uah_currency.code,
             user_id=user.id,
         )
@@ -34,6 +39,7 @@ async def archived_account(
     return await account_repository.add(
         Account(
             name="Closed Card",
+            type=AccountType.BANK,
             currency_code=uah_currency.code,
             user_id=user.id,
             archived_at=datetime(2020, 1, 1, tzinfo=UTC),
@@ -54,6 +60,7 @@ async def accounts_for_ordering(
         await account_repository.add(
             Account(
                 name=name,
+                type=AccountType.BANK,
                 currency_code=uah_currency.code,
                 user_id=user.id,
             )
@@ -63,6 +70,7 @@ async def accounts_for_ordering(
         account = await account_repository.add(
             Account(
                 name=name,
+                type=AccountType.BANK,
                 currency_code=uah_currency.code,
                 user_id=user.id,
             )
@@ -79,6 +87,7 @@ class TestAdd:
     ):
         new_account = Account(
             name="Cash",
+            type=AccountType.CASH,
             currency_code=uah_currency.code,
             user_id=user.id,
         )
@@ -100,6 +109,7 @@ class TestAdd:
     ):
         duplicate_account = Account(
             name=account.name,
+            type=AccountType.BANK,
             currency_code=usd_currency.code,
             user_id=account.user_id,
         )
@@ -126,6 +136,7 @@ class TestAdd:
         other_account = await account_repository.add(
             Account(
                 name=account.name,
+                type=AccountType.BANK,
                 currency_code=uah_currency.code,
                 user_id=other_user.id,
             )
@@ -133,6 +144,60 @@ class TestAdd:
 
         assert other_account.id != account.id
         assert other_account.name == account.name
+
+    async def test_add_without_credit_limit_persists_zero(
+        self,
+        account_repository: AccountRepository,
+        user: User,
+        uah_currency: Currency,
+    ):
+        created_account = await account_repository.add(
+            Account(
+                name="Cash",
+                type=AccountType.CASH,
+                currency_code=uah_currency.code,
+                user_id=user.id,
+            )
+        )
+
+        assert created_account.type == AccountType.CASH
+        assert created_account.credit_limit == NO_CREDIT_LIMIT
+
+    async def test_add_persists_type_and_credit_limit(
+        self,
+        account_repository: AccountRepository,
+        user: User,
+        uah_currency: Currency,
+    ):
+        created_account = await account_repository.add(
+            Account(
+                name="Credit card",
+                type=AccountType.BANK,
+                currency_code=uah_currency.code,
+                credit_limit=CREDIT_LIMIT,
+                user_id=user.id,
+            )
+        )
+
+        assert created_account.type == AccountType.BANK
+        assert created_account.credit_limit == CREDIT_LIMIT
+
+    async def test_add_cash_with_credit_limit_raises_integrity_error(
+        self,
+        account_repository: AccountRepository,
+        user: User,
+        uah_currency: Currency,
+    ):
+        with pytest.raises(IntegrityError, match="check_account_cash_credit_limit_zero"):
+            await account_repository.add(
+                Account(
+                    name="Cash",
+                    type=AccountType.CASH,
+                    currency_code=uah_currency.code,
+                    credit_limit=CREDIT_LIMIT,
+                    user_id=user.id,
+                )
+            )
 
 
 class TestGetById:
@@ -166,6 +231,7 @@ class TestGetByUser:
         new_account = await account_repository.add(
             Account(
                 name="Dollars",
+                type=AccountType.BANK,
                 currency_code=usd_currency.code,
                 user_id=account.user_id,
             )
@@ -289,6 +355,7 @@ class TestGetByUser:
         other_account = await account_repository.add(
             Account(
                 name="Other User Account",
+                type=AccountType.BANK,
                 currency_code=uah_currency.code,
                 user_id=other_user.id,
             )
@@ -353,6 +420,7 @@ class TestGetByUser:
         other_active_account = await account_repository.add(
             Account(
                 name="Other Active Account",
+                type=AccountType.BANK,
                 currency_code=uah_currency.code,
                 user_id=other_user.id,
             )
@@ -361,6 +429,7 @@ class TestGetByUser:
         other_archived_account = await account_repository.add(
             Account(
                 name="Other Archived Account",
+                type=AccountType.BANK,
                 currency_code=uah_currency.code,
                 user_id=other_user.id,
                 archived_at=datetime(2020, 1, 1, tzinfo=UTC),

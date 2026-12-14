@@ -18,6 +18,12 @@ class CategoryType(str, enum.Enum):
     ANY = "ANY"
 
 
+class AccountType(str, enum.Enum):
+    CASH = "CASH"
+    BANK = "BANK"
+    OTHER = "OTHER"
+
+
 USABLE_CATEGORY_TYPES: dict[TransactionType, tuple[CategoryType, ...]] = {
     TransactionType.EXPENSE: (CategoryType.EXPENSE, CategoryType.ANY),
     TransactionType.INCOME: (CategoryType.INCOME, CategoryType.ANY),

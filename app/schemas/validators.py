@@ -16,6 +16,7 @@ from sessionwarden import (
 
 from app.core.auth import MIN_PASSWORD_LENGTH
 from app.core.error_codes import FieldErrorCode
+from app.models.enums import AccountType
 
 USERNAME_PATTERN = re.compile(r"^[a-zA-Z0-9_]+$")
 
@@ -123,26 +124,46 @@ def username_validator(username: str) -> str:
     return username
 
 
-def amount_validator(amount: Decimal) -> Decimal:
+def amount_validator(amount: Decimal, *, value_name: str = "Amount") -> Decimal:
     if not amount.is_finite():
-        raise field_error(FieldErrorCode.FINITE_NUMBER, "Amount must be a finite number")
+        raise field_error(
+            FieldErrorCode.FINITE_NUMBER,
+            "{value_name} must be a finite number",
+            {"value_name": value_name},
+        )
 
     if amount < 0:
-        raise field_error(FieldErrorCode.GREATER_THAN_EQUAL, "Amount cannot be negative")
+        raise field_error(
+            FieldErrorCode.GREATER_THAN_EQUAL,
+            "{value_name} cannot be negative",
+            {"value_name": value_name},
+        )
 
     if amount != amount.quantize(Decimal("0.01")):
         raise field_error(
-            FieldErrorCode.DECIMAL_MAX_PLACES, "Amount cannot have more than 2 decimal places"
+            FieldErrorCode.DECIMAL_MAX_PLACES,
+            "{value_name} cannot have more than 2 decimal places",
+            {"value_name": value_name},
         )
 
     if amount > MAX_AMOUNT:
         raise field_error(
             FieldErrorCode.LESS_THAN_EQUAL,
-            "Amount cannot exceed {max_amount}",
-            {"max_amount": str(MAX_AMOUNT)},
+            "{value_name} cannot exceed {max_amount}",
+            {"value_name": value_name, "max_amount": str(MAX_AMOUNT)},
         )
 
     return amount
+
+
+def credit_limit_validator(credit_limit: Decimal, info: ValidationInfo) -> Decimal:
+    credit_limit = amount_validator(credit_limit, value_name="Credit limit")
+
+    # type is absent from info.data if it failed its own validation: one error, not two
+    if info.data.get("type") == AccountType.CASH and credit_limit != 0:
+        raise field_error(FieldErrorCode.NOT_ALLOWED, "A cash account cannot have a credit limit")
+
+    return credit_limit
 
 
 def balance_validator(balance: Decimal) -> Decimal:

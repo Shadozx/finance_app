@@ -26,6 +26,9 @@ from app.schemas.validators import (
     validate_date_range,
 )
 
+# A name other than the default "Amount", so the message shows which one it used
+VALUE_NAME = "Credit limit"
+
 # The same password in two Unicode forms that look identical: a single composed character
 # and a base letter followed by a combining mark
 COMPOSED_PASSWORD = "LongPassword123\u0439"
@@ -265,6 +268,19 @@ class TestAmountValidator:
         """NUMERIC(15, 2) cannot hold it: the database would fail with an overflow."""
         with pytest.raises(ValueError, match="Amount cannot exceed"):
             amount_validator(MAX_AMOUNT + Decimal("0.01"))
+
+    @pytest.mark.parametrize(
+        "amount",
+        [
+            pytest.param(Decimal("-1.00"), id="negative"),
+            pytest.param(Decimal("33.333"), id="three_places"),
+            pytest.param(Decimal("NaN"), id="not_finite"),
+            pytest.param(MAX_AMOUNT + Decimal("0.01"), id="over_max"),
+        ],
+    )
+    def test_value_name_starts_message(self, amount: Decimal):
+        with pytest.raises(ValueError, match=f"^{VALUE_NAME} "):
+            amount_validator(amount, value_name=VALUE_NAME)
 
 
 class TestBalanceValidator:

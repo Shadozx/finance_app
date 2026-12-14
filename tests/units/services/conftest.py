@@ -8,6 +8,7 @@ from sessionwarden import AuthService
 from app.core import UnitOfWork
 from app.models import (
     Account,
+    AccountType,
     Category,
     Currency,
     TransactionKind,
@@ -322,6 +323,7 @@ def existing_account(
     return make_account(
         id=1,
         name="Monobank",
+        type=AccountType.BANK,
         currency_code=existing_currency.code,
         user_id=existing_user.id,
         created_at=datetime.datetime(2026, 2, 10, tzinfo=datetime.UTC),

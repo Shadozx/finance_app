@@ -11,7 +11,7 @@ from app.models import Account, Currency, TransactionKind, TransactionType
 from app.repositories import AccountRepository, CurrencyRepository, TransactionRepository
 from app.schemas import TransferCreate, TransferUpdate
 from app.services import TransferService, validators
-from tests.units.services.helpers import assert_model_fields, make_transaction
+from tests.units.services.helpers import assert_model_fields, make_account, make_transaction
 
 
 @pytest.fixture
@@ -481,7 +481,7 @@ class TestUpdateTransfer:
         data: TransferUpdate,
     ):
         """Moving a transfer TO an account that is not part of it and is archived → 409."""
-        archived_account = Account(
+        archived_account = make_account(
             id=3,
             name="Closed card",
             currency_code=existing_usd_account.currency_code,

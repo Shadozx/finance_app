@@ -80,8 +80,10 @@ class BudgetData(TypedDict):
 class AccountData(TypedDict):
     id: int
     name: str
+    type: str
     user_id: int
     currency_code: str
+    credit_limit: str
     created_at: str
     updated_at: str
     archived_at: str | None

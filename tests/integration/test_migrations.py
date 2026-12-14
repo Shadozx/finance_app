@@ -15,7 +15,7 @@ from testcontainers.postgres import PostgresContainer
 
 from alembic import command
 from app.core import Base
-from app.models import CategoryType, TransactionKind, TransactionType
+from app.models import AccountType, CategoryType, TransactionKind, TransactionType
 from tests.auth_defaults import INITIAL_PASSWORD_VERSION, INITIAL_REFRESH_GENERATION
 
 ALEMBIC_INI = Path(__file__).resolve().parents[2] / "alembic.ini"
@@ -39,6 +39,7 @@ PASSWORD_VERSION_REVISION = "e6dbc97b18b9"
 USERNAME_CASE_REVISION = "3a435a909cd2"
 CATEGORY_PARENT_REVISION = "744cae7a880f"
 BUDGET_SUBCATEGORIES_REVISION = "2714efbb43ab"
+ACCOUNT_TYPE_REVISION = "5daa694d6411"
 
 USERNAME = "TestUser"
 USERNAME_OTHER_CASE = USERNAME.lower()
@@ -53,6 +54,11 @@ BUDGET_CONSTRAINT = "uq_budget_user_category_currency_period_subcategories"
 BUDGET_AMOUNT = Decimal("5000.00")
 BUDGET_START = date(2026, 1, 1)
 BUDGET_END = date(2026, 1, 31)
+CREDIT_LIMIT_CONSTRAINT = "check_account_credit_limit_non_negative"
+CASH_CREDIT_LIMIT_CONSTRAINT = "check_account_cash_credit_limit_zero"
+CREDIT_LIMIT = Decimal("5000.00")
+NO_CREDIT_LIMIT = Decimal("0")
+NEGATIVE_CREDIT_LIMIT = Decimal("-0.01")
 
 # Every user_sessions column that exists before the refresh generation is added
 USER_SESSION_COLUMNS_BEFORE_REFRESH_GENERATION = (
@@ -63,6 +69,11 @@ USER_SESSION_COLUMNS_BEFORE_REFRESH_GENERATION = (
 # Every users column that exists before the password version is added
 USER_COLUMNS_BEFORE_PASSWORD_VERSION = (
     "id, username, email, hashed_password, created_at, password_changed_at"
+)
+
+# Every accounts column that exists before the type and the credit limit are added
+ACCOUNT_COLUMNS_BEFORE_TYPE = (
+    "id, name, currency_code, user_id, archived_at, created_at, updated_at"
 )
 
 # Every budgets column that exists before include_subcategories is added
@@ -212,6 +223,7 @@ class TestMigrations:
     @pytest.mark.parametrize(
         "type_name, declared_enum",
         [
+            ("accounttype", AccountType),
             ("categorytype", CategoryType),
             ("transactiontype", TransactionType),
             ("transactionkind", TransactionKind),
@@ -328,6 +340,27 @@ class TestDataMigrations:
             " VALUES (:name, :currency_code, :user_id, NULL, now()) RETURNING id",
             name="Card",
             currency_code=CURRENCY_CODE,
+            user_id=user_id,
+        )
+
+    async def insert_typed_account(
+        self,
+        engine: AsyncEngine,
+        user_id: int,
+        *,
+        account_type: str | None,
+        credit_limit: Decimal = NO_CREDIT_LIMIT,
+    ) -> int:
+        return await insert(
+            engine,
+            "INSERT INTO accounts (name, type, currency_code, credit_limit, user_id,"
+            " created_at, updated_at)"
+            " VALUES (:name, :type, :currency_code, :credit_limit, :user_id, now(), now())"
+            " RETURNING id",
+            name="Card",
+            type=account_type,
+            currency_code=CURRENCY_CODE,
+            credit_limit=credit_limit,
             user_id=user_id,
         )
 
@@ -1198,3 +1231,95 @@ class TestDataMigrations:
             )
 
         assert await constraint_exists(migrations_engine, BUDGET_CONSTRAINT)
+
+    async def test_account_type_upgrade_backfills_bank_without_credit_limit_and_keeps_other_columns(
+        self,
+        migrations_engine: AsyncEngine,
+        alembic_config: Config,
+    ):
+        await upgrade(migrations_engine, alembic_config, before(ACCOUNT_TYPE_REVISION))
+        user_id = await self.insert_user_named(migrations_engine, USERNAME)
+        # The accounts table has not changed between the category type and this revision
+        await self.insert_account_before_category_type(migrations_engine, user_id)
+        select_columns = f"SELECT {ACCOUNT_COLUMNS_BEFORE_TYPE}"
+        seeded_account = await fetch_row(migrations_engine, f"{select_columns} FROM accounts")
+
+        await upgrade(migrations_engine, alembic_config, ACCOUNT_TYPE_REVISION)
+
+        migrated_account = await fetch_row(
+            migrations_engine, f"{select_columns}, type, credit_limit FROM accounts"
+        )
+        assert migrated_account.type == AccountType.BANK
+        assert migrated_account.credit_limit == NO_CREDIT_LIMIT
+        assert tuple(migrated_account)[:-2] == tuple(seeded_account)
+
+    async def test_account_type_upgrade_null_type_raises_integrity_error(
+        self,
+        migrations_engine: AsyncEngine,
+        alembic_config: Config,
+    ):
+        await upgrade(migrations_engine, alembic_config, ACCOUNT_TYPE_REVISION)
+        user_id = await self.insert_user_named(migrations_engine, USERNAME)
+
+        with pytest.raises(IntegrityError, match='"type"'):
+            await self.insert_typed_account(migrations_engine, user_id, account_type=None)
+
+    @pytest.mark.parametrize(
+        "account_type, credit_limit, constraint",
+        [
+            pytest.param(
+                AccountType.BANK, NEGATIVE_CREDIT_LIMIT, CREDIT_LIMIT_CONSTRAINT, id="negative"
+            ),
+            pytest.param(
+                AccountType.CASH, CREDIT_LIMIT, CASH_CREDIT_LIMIT_CONSTRAINT, id="cash_with_limit"
+            ),
+        ],
+    )
+    async def test_account_type_upgrade_credit_limit_check_raises_integrity_error(
+        self,
+        migrations_engine: AsyncEngine,
+        alembic_config: Config,
+        account_type: AccountType,
+        credit_limit: Decimal,
+        constraint: str,
+    ):
+        await upgrade(migrations_engine, alembic_config, ACCOUNT_TYPE_REVISION)
+        user_id = await self.insert_user_named(migrations_engine, USERNAME)
+
+        with pytest.raises(IntegrityError, match=constraint):
+            await self.insert_typed_account(
+                migrations_engine,
+                user_id,
+                account_type=account_type.value,
+                credit_limit=credit_limit,
+            )
+
+    async def test_account_type_downgrade_removes_columns_and_type_and_keeps_accounts(
+        self,
+        migrations_engine: AsyncEngine,
+        alembic_config: Config,
+    ):
+        await upgrade(migrations_engine, alembic_config, ACCOUNT_TYPE_REVISION)
+        user_id = await self.insert_user_named(migrations_engine, USERNAME)
+        await self.insert_typed_account(
+            migrations_engine,
+            user_id,
+            account_type=AccountType.BANK.value,
+            credit_limit=CREDIT_LIMIT,
+        )
+
+        await downgrade(migrations_engine, alembic_config, before(ACCOUNT_TYPE_REVISION))
+
+        row = await fetch_row(
+            migrations_engine,
+            "SELECT (SELECT count(*) FROM accounts) AS accounts,"
+            " (SELECT count(*) FROM information_schema.columns"
+            "  WHERE table_name = 'accounts' AND column_name IN ('type', 'credit_limit'))"
+            " AS added_columns,"
+            " (SELECT count(*) FROM pg_type WHERE typname = 'accounttype') AS account_types",
+        )
+        assert row.accounts == 1
+        assert row.added_columns == 0
+        assert row.account_types == 0
+        assert not await constraint_exists(migrations_engine, CREDIT_LIMIT_CONSTRAINT)
+        assert not await constraint_exists(migrations_engine, CASH_CREDIT_LIMIT_CONSTRAINT)

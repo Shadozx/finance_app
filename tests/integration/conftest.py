@@ -5,7 +5,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_asyn
 from testcontainers.postgres import PostgresContainer
 
 from app.core import Base
-from app.models import Account, Category, CategoryType, Currency, User
+from app.models import Account, AccountType, Category, CategoryType, Currency, User
 from app.repositories import (
     AccountRepository,
     BudgetRepository,
@@ -131,6 +131,7 @@ async def uah_account(
 ):
     account = Account(
         name="UAH Account",
+        type=AccountType.BANK,
         currency_code=uah_currency.code,
         user_id=user.id,
     )
@@ -150,6 +151,7 @@ async def usd_account(
 ):
     account = Account(
         name="USD Account",
+        type=AccountType.BANK,
         currency_code=usd_currency.code,
         user_id=user.id,
     )
