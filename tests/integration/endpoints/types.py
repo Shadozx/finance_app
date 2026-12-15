@@ -17,6 +17,7 @@ class CategoryData(TypedDict):
     id: int
     name: str
     type: str
+    parent_id: int | None
     user_id: int
     created_at: str
     updated_at: str
@@ -71,6 +72,7 @@ class BudgetData(TypedDict):
     category_id: int
     start_date: str
     end_date: str
+    include_subcategories: bool
     created_at: str
     updated_at: str
 
@@ -78,8 +80,10 @@ class BudgetData(TypedDict):
 class AccountData(TypedDict):
     id: int
     name: str
+    type: str
     user_id: int
     currency_code: str
+    credit_limit: str
     created_at: str
     updated_at: str
     archived_at: str | None

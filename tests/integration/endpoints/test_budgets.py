@@ -1,9 +1,13 @@
+from decimal import Decimal
+
 import pytest
 from fastapi import status
 from httpx import AsyncClient
+from sqlalchemy import update
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.error_codes import ErrorCode, FieldErrorCode
-from app.models import CategoryType
+from app.models import Category, CategoryType
 from app.schemas.pagination import MAX_PAGE_OFFSET
 from tests.integration.endpoints.helpers import (
     MAX_AMOUNT_VALUE,
@@ -24,8 +28,22 @@ from tests.integration.endpoints.types import (
     CategoryData,
     CurrencyData,
 )
+from tests.integration.helpers import UNKNOWN_ID
 
 API_BUDGETS = "/api/v1/budgets"
+
+SUBCATEGORY_NAME = "Subcategory"
+HOUSEHOLD_NAME = "Household"
+PARENT_PART = "30.00"
+SUBCATEGORY_PART = "50.00"
+HOUSEHOLD_PART = "20.00"
+
+# Values a strict boolean field refuses: only JSON true and false pass
+NOT_BOOL_VALUES = [
+    pytest.param("false", id="string"),
+    pytest.param(1, id="number"),
+    pytest.param(None, id="null"),
+]
 
 
 def budget_payload(
@@ -35,6 +53,8 @@ def budget_payload(
     start_date: str = "2026-07-01",
     end_date: str = "2026-07-31",
     name: str | None = None,
+    *,
+    include_subcategories: bool | None = None,
 ) -> dict[str, object]:
     payload: dict[str, object] = {
         "amount": amount,
@@ -46,6 +66,8 @@ def budget_payload(
         payload["category_id"] = category_id
     if name is not None:
         payload["name"] = name
+    if include_subcategories is not None:
+        payload["include_subcategories"] = include_subcategories
     return payload
 
 
@@ -59,6 +81,28 @@ async def created_budget(
     payload = budget_payload(
         currency_code=active_currency["code"],
         category_id=created_category["id"],
+    )
+    response = await client.post(
+        API_BUDGETS,
+        json=payload,
+        headers=authenticated_user["headers"],
+    )
+    assert response.status_code == status.HTTP_201_CREATED
+    return response.json()
+
+
+@pytest.fixture
+async def budget_without_subcategories(
+    client: AsyncClient,
+    authenticated_user: AuthenticatedUser,
+    active_currency: CurrencyData,
+    created_category: CategoryData,
+) -> BudgetData:
+    """Same category, currency and period as `created_budget`, counting the category alone."""
+    payload = budget_payload(
+        currency_code=active_currency["code"],
+        category_id=created_category["id"],
+        include_subcategories=False,
     )
     response = await client.post(
         API_BUDGETS,
@@ -219,6 +263,105 @@ class TestCreateBudget:
         response = await client.post(
             API_BUDGETS, json=payload, headers=authenticated_user["headers"]
         )
+        assert response.status_code == status.HTTP_409_CONFLICT
+        assert_field_error(response, ErrorCode.ALREADY_EXISTS, ["body"])
+
+    async def test_create_budget_without_include_subcategories_returns_true(
+        self,
+        client: AsyncClient,
+        authenticated_user: AuthenticatedUser,
+        active_currency: CurrencyData,
+        created_category: CategoryData,
+    ):
+        payload = budget_payload(
+            currency_code=active_currency["code"],
+            category_id=created_category["id"],
+        )
+
+        response = await client.post(
+            API_BUDGETS, json=payload, headers=authenticated_user["headers"]
+        )
+
+        assert response.status_code == status.HTTP_201_CREATED
+        assert response.json()["include_subcategories"] is True
+
+    async def test_create_budget_include_subcategories_false_returns_false(
+        self,
+        client: AsyncClient,
+        authenticated_user: AuthenticatedUser,
+        budget_without_subcategories: BudgetData,
+    ):
+        response = await client.get(
+            f"{API_BUDGETS}/{budget_without_subcategories['id']}",
+            headers=authenticated_user["headers"],
+        )
+
+        assert budget_without_subcategories["include_subcategories"] is False
+        assert response.status_code == status.HTTP_200_OK
+        assert response.json()["include_subcategories"] is False
+
+    @pytest.mark.parametrize("include_subcategories", NOT_BOOL_VALUES)
+    async def test_create_budget_not_bool_include_subcategories_rejected(
+        self,
+        client: AsyncClient,
+        authenticated_user: AuthenticatedUser,
+        active_currency: CurrencyData,
+        created_category: CategoryData,
+        include_subcategories: object,
+    ):
+        payload = budget_payload(
+            currency_code=active_currency["code"],
+            category_id=created_category["id"],
+        )
+        payload["include_subcategories"] = include_subcategories
+
+        response = await client.post(
+            API_BUDGETS, json=payload, headers=authenticated_user["headers"]
+        )
+
+        assert response.status_code == status.HTTP_422_UNPROCESSABLE_CONTENT
+        assert_validation_error(
+            response, ["body", "include_subcategories"], FieldErrorCode.BOOL_TYPE
+        )
+
+    async def test_create_budget_other_include_subcategories_succeeds(
+        self,
+        client: AsyncClient,
+        authenticated_user: AuthenticatedUser,
+        created_budget: BudgetData,
+        active_currency: CurrencyData,
+        created_category: CategoryData,
+    ):
+        payload = budget_payload(
+            currency_code=active_currency["code"],
+            category_id=created_category["id"],
+            include_subcategories=not created_budget["include_subcategories"],
+        )
+
+        response = await client.post(
+            API_BUDGETS, json=payload, headers=authenticated_user["headers"]
+        )
+
+        assert response.status_code == status.HTTP_201_CREATED
+
+    async def test_create_budget_same_include_subcategories_conflicts(
+        self,
+        client: AsyncClient,
+        authenticated_user: AuthenticatedUser,
+        budget_without_subcategories: BudgetData,
+        active_currency: CurrencyData,
+        created_category: CategoryData,
+    ):
+        payload = budget_payload(
+            currency_code=active_currency["code"],
+            category_id=created_category["id"],
+            include_subcategories=budget_without_subcategories["include_subcategories"],
+        )
+
+        response = await client.post(
+            API_BUDGETS, json=payload, headers=authenticated_user["headers"]
+        )
+
         assert response.status_code == status.HTTP_409_CONFLICT
         assert_field_error(response, ErrorCode.ALREADY_EXISTS, ["body"])
 
@@ -470,6 +613,30 @@ class TestGetBudgets:
         assert response.status_code == status.HTTP_200_OK
         assert {b["budget"]["id"] for b in response.json()["items"]} == {second.json()["id"]}
 
+    async def test_get_budgets_filtered_by_category_returns_both_include_subcategories(
+        self,
+        client: AsyncClient,
+        authenticated_user: AuthenticatedUser,
+        created_budget: BudgetData,
+        budget_without_subcategories: BudgetData,
+        created_category: CategoryData,
+    ):
+        response = await client.get(
+            API_BUDGETS,
+            params={
+                "start_date": created_budget["start_date"],
+                "end_date": created_budget["end_date"],
+                "category_id": created_category["id"],
+            },
+            headers=authenticated_user["headers"],
+        )
+
+        assert response.status_code == status.HTTP_200_OK
+        assert {b["budget"]["id"] for b in response.json()["items"]} == {
+            created_budget["id"],
+            budget_without_subcategories["id"],
+        }
+
     async def test_get_budgets_returns_spent_for_each_budget(
         self,
         client: AsyncClient,
@@ -590,6 +757,108 @@ class TestGetBudgets:
 
         assert body[created_budget["id"]]["spent"] == "2000.00"
         assert body[household_budget.json()["id"]]["spent"] == "500.00"
+
+    async def test_get_budgets_spent_includes_subcategories(
+        self,
+        client: AsyncClient,
+        authenticated_user: AuthenticatedUser,
+        created_budget: BudgetData,
+        created_account: AccountData,
+        active_currency: CurrencyData,
+        created_category: CategoryData,
+    ):
+        """Parts on the budget's category and its subcategory count; the Household part not."""
+        headers = authenticated_user["headers"]
+
+        subcategory = await create_category(
+            client, category_payload(SUBCATEGORY_NAME, parent_id=created_category["id"]), headers
+        )
+        household = await create_category(client, category_payload(name=HOUSEHOLD_NAME), headers)
+
+        await create_transaction(
+            client,
+            transaction_payload(
+                date=created_budget["start_date"],
+                amount=str(
+                    Decimal(PARENT_PART) + Decimal(SUBCATEGORY_PART) + Decimal(HOUSEHOLD_PART)
+                ),
+                transaction_type="EXPENSE",
+                currency_code=active_currency["code"],
+                account_id=created_account["id"],
+                splits=[
+                    split_payload(created_category["id"], PARENT_PART),
+                    split_payload(subcategory["id"], SUBCATEGORY_PART),
+                    split_payload(household["id"], HOUSEHOLD_PART),
+                ],
+            ),
+            headers,
+        )
+
+        response = await client.get(
+            API_BUDGETS,
+            params={
+                "start_date": created_budget["start_date"],
+                "end_date": created_budget["end_date"],
+            },
+            headers=headers,
+        )
+
+        assert response.status_code == status.HTTP_200_OK
+        body = {item["budget"]["id"]: item for item in response.json()["items"]}
+
+        assert Decimal(body[created_budget["id"]]["spent"]) == Decimal(PARENT_PART) + Decimal(
+            SUBCATEGORY_PART
+        )
+
+    async def test_get_budgets_spent_without_subcategories_counts_only_own_part(
+        self,
+        client: AsyncClient,
+        authenticated_user: AuthenticatedUser,
+        budget_without_subcategories: BudgetData,
+        created_account: AccountData,
+        active_currency: CurrencyData,
+        created_category: CategoryData,
+    ):
+        """Only the part on the budget's own category counts; subcategory and Household not."""
+        headers = authenticated_user["headers"]
+
+        subcategory = await create_category(
+            client, category_payload(SUBCATEGORY_NAME, parent_id=created_category["id"]), headers
+        )
+        household = await create_category(client, category_payload(name=HOUSEHOLD_NAME), headers)
+
+        await create_transaction(
+            client,
+            transaction_payload(
+                date=budget_without_subcategories["start_date"],
+                amount=str(
+                    Decimal(PARENT_PART) + Decimal(SUBCATEGORY_PART) + Decimal(HOUSEHOLD_PART)
+                ),
+                transaction_type="EXPENSE",
+                currency_code=active_currency["code"],
+                account_id=created_account["id"],
+                splits=[
+                    split_payload(created_category["id"], PARENT_PART),
+                    split_payload(subcategory["id"], SUBCATEGORY_PART),
+                    split_payload(household["id"], HOUSEHOLD_PART),
+                ],
+            ),
+            headers,
+        )
+
+        response = await client.get(
+            API_BUDGETS,
+            params={
+                "start_date": budget_without_subcategories["start_date"],
+                "end_date": budget_without_subcategories["end_date"],
+            },
+            headers=headers,
+        )
+
+        assert response.status_code == status.HTTP_200_OK
+        body = {item["budget"]["id"]: item for item in response.json()["items"]}
+
+        assert Decimal(body[budget_without_subcategories["id"]]["spent"]) == Decimal(PARENT_PART)
 
     async def test_get_budgets_pagination_envelope(
         self,
@@ -791,7 +1060,9 @@ class TestGetBudgetById:
         client: AsyncClient,
         authenticated_user: AuthenticatedUser,
     ):
-        response = await client.get(f"{API_BUDGETS}/999", headers=authenticated_user["headers"])
+        response = await client.get(
+            f"{API_BUDGETS}/{UNKNOWN_ID}", headers=authenticated_user["headers"]
+        )
         assert response.status_code == status.HTTP_404_NOT_FOUND
 
     async def test_get_budget_other_user_not_found(
@@ -815,7 +1086,7 @@ class TestGetBudgetById:
         headers = other_authenticated_user["headers"]
 
         foreign = await client.get(f"{API_BUDGETS}/{created_budget['id']}", headers=headers)
-        missing = await client.get(f"{API_BUDGETS}/999", headers=headers)
+        missing = await client.get(f"{API_BUDGETS}/{UNKNOWN_ID}", headers=headers)
 
         assert foreign.status_code == status.HTTP_404_NOT_FOUND
         assert foreign.status_code == missing.status_code
@@ -858,7 +1129,7 @@ class TestGetBudgetStatus:
         authenticated_user: AuthenticatedUser,
     ):
         response = await client.get(
-            f"{API_BUDGETS}/999/status", headers=authenticated_user["headers"]
+            f"{API_BUDGETS}/{UNKNOWN_ID}/status", headers=authenticated_user["headers"]
         )
         assert response.status_code == status.HTTP_404_NOT_FOUND
 
@@ -893,14 +1164,17 @@ class TestUpdateBudget:
         created_budget: BudgetData,
         created_category: CategoryData,
         active_currency: CurrencyData,
+        test_session: AsyncSession,
     ):
         headers = authenticated_user["headers"]
-        category_response = await client.put(
-            f"/api/v1/categories/{created_category['id']}",
-            json=category_payload(created_category["name"], category_type=CategoryType.INCOME),
-            headers=headers,
+        # The category endpoint refuses this change while a budget uses the category, so the
+        # state of a budget that outlived its category's type is written to the database directly
+        await test_session.execute(
+            update(Category)
+            .where(Category.id == created_category["id"])
+            .values(type=CategoryType.INCOME)
         )
-        assert category_response.status_code == status.HTTP_200_OK
+        await test_session.commit()
         new_amount = "999.00"
         payload = budget_payload(
             amount=new_amount,
@@ -964,6 +1238,103 @@ class TestUpdateBudget:
         assert body["amount"] == "8000.00"
         assert body["name"] == "Updated"
 
+    async def test_update_budget_include_subcategories_false_returns_false(
+        self,
+        client: AsyncClient,
+        authenticated_user: AuthenticatedUser,
+        created_budget: BudgetData,
+        active_currency: CurrencyData,
+        created_category: CategoryData,
+    ):
+        payload = budget_payload(
+            currency_code=active_currency["code"],
+            category_id=created_category["id"],
+            include_subcategories=False,
+        )
+
+        response = await client.put(
+            f"{API_BUDGETS}/{created_budget['id']}",
+            json=payload,
+            headers=authenticated_user["headers"],
+        )
+
+        assert created_budget["include_subcategories"] is True
+        assert response.status_code == status.HTTP_200_OK
+        assert response.json()["include_subcategories"] is False
+
+    async def test_update_budget_without_include_subcategories_sets_true(
+        self,
+        client: AsyncClient,
+        authenticated_user: AuthenticatedUser,
+        budget_without_subcategories: BudgetData,
+        active_currency: CurrencyData,
+        created_category: CategoryData,
+    ):
+        payload = budget_payload(
+            currency_code=active_currency["code"],
+            category_id=created_category["id"],
+        )
+
+        response = await client.put(
+            f"{API_BUDGETS}/{budget_without_subcategories['id']}",
+            json=payload,
+            headers=authenticated_user["headers"],
+        )
+
+        assert response.status_code == status.HTTP_200_OK
+        assert response.json()["include_subcategories"] is True
+
+    async def test_update_budget_without_include_subcategories_beside_included_conflicts(
+        self,
+        client: AsyncClient,
+        authenticated_user: AuthenticatedUser,
+        created_budget: BudgetData,
+        budget_without_subcategories: BudgetData,
+        active_currency: CurrencyData,
+        created_category: CategoryData,
+    ):
+        """Leaving the field out asks for true, and `created_budget` already holds it."""
+        payload = budget_payload(
+            currency_code=active_currency["code"],
+            category_id=created_category["id"],
+        )
+
+        response = await client.put(
+            f"{API_BUDGETS}/{budget_without_subcategories['id']}",
+            json=payload,
+            headers=authenticated_user["headers"],
+        )
+
+        assert response.status_code == status.HTTP_409_CONFLICT
+        assert_field_error(response, ErrorCode.ALREADY_EXISTS, ["body"])
+
+    @pytest.mark.parametrize("include_subcategories", NOT_BOOL_VALUES)
+    async def test_update_budget_not_bool_include_subcategories_rejected(
+        self,
+        client: AsyncClient,
+        authenticated_user: AuthenticatedUser,
+        created_budget: BudgetData,
+        active_currency: CurrencyData,
+        created_category: CategoryData,
+        include_subcategories: object,
+    ):
+        payload = budget_payload(
+            currency_code=active_currency["code"],
+            category_id=created_category["id"],
+        )
+        payload["include_subcategories"] = include_subcategories
+
+        response = await client.put(
+            f"{API_BUDGETS}/{created_budget['id']}",
+            json=payload,
+            headers=authenticated_user["headers"],
+        )
+
+        assert response.status_code == status.HTTP_422_UNPROCESSABLE_CONTENT
+        assert_validation_error(
+            response, ["body", "include_subcategories"], FieldErrorCode.BOOL_TYPE
+        )
+
     async def test_update_budget_not_found(
         self,
         client: AsyncClient,
@@ -976,7 +1347,7 @@ class TestUpdateBudget:
             category_id=created_category["id"],
         )
         response = await client.put(
-            f"{API_BUDGETS}/999", json=payload, headers=authenticated_user["headers"]
+            f"{API_BUDGETS}/{UNKNOWN_ID}", json=payload, headers=authenticated_user["headers"]
         )
         assert response.status_code == status.HTTP_404_NOT_FOUND
 
@@ -1070,7 +1441,9 @@ class TestDeleteBudget:
         client: AsyncClient,
         authenticated_user: AuthenticatedUser,
     ):
-        response = await client.delete(f"{API_BUDGETS}/999", headers=authenticated_user["headers"])
+        response = await client.delete(
+            f"{API_BUDGETS}/{UNKNOWN_ID}", headers=authenticated_user["headers"]
+        )
         assert response.status_code == status.HTTP_404_NOT_FOUND
 
     async def test_delete_budget_other_user_not_found(

@@ -1,4 +1,4 @@
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models import User
@@ -15,7 +15,9 @@ class UserRepository:
 
     async def get_by_username(self, username: str) -> User | None:
         return (
-            await self.session.execute(select(User).where(User.username == username))
+            await self.session.execute(
+                select(User).where(func.lower(User.username) == username.lower())
+            )
         ).scalar_one_or_none()
 
     async def add(

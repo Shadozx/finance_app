@@ -3,13 +3,16 @@ from fastapi import status
 from httpx import AsyncClient
 
 from app.core.error_codes import ErrorCode, FieldErrorCode
+from app.models import AccountType
 from app.schemas.pagination import MAX_PAGE_OFFSET
 from tests.integration.endpoints.helpers import (
     MAX_AMOUNT_VALUE,
     MIN_BALANCE_VALUE,
+    NO_CREDIT_LIMIT,
     OVER_MAX_AMOUNT_VALUE,
     UNDER_MIN_BALANCE_VALUE,
     account_payload,
+    account_update_payload,
     assert_field_error,
     assert_no_field_errors,
     assert_validation_error,
@@ -18,8 +21,16 @@ from tests.integration.endpoints.helpers import (
     transaction_payload,
 )
 from tests.integration.endpoints.types import AccountData, AuthenticatedUser, CurrencyData
+from tests.integration.helpers import UNKNOWN_ID
 
 API_ACCOUNTS = "/api/v1/accounts"
+
+CREDIT_LIMIT = "5000.00"
+LOWER_CREDIT_LIMIT = "1000.00"
+# Above LOWER_CREDIT_LIMIT, within CREDIT_LIMIT
+DEBT = "3000.00"
+NEGATIVE_CREDIT_LIMIT = "-0.01"
+UNKNOWN_TYPE = "CRYPTO"
 
 
 class TestCreateAccount:
@@ -43,7 +54,9 @@ class TestCreateAccount:
 
         assert body["id"] is not None
         assert body["name"] == payload["name"]
+        assert body["type"] == payload["type"]
         assert body["currency_code"] == payload["currency_code"]
+        assert body["credit_limit"] == NO_CREDIT_LIMIT
         assert body["user_id"] == authenticated_user["user"]["id"]
         assert body["created_at"] is not None
         assert "updated_at" in body
@@ -229,6 +242,8 @@ class TestCreateAccount:
             ({"currency_code": "USDD"}, "currency_code_too_long"),
             ({"initial_balance": "abc"}, "initial_balance_not_decimal"),
             ({"initial_balance_kind": "WRONG"}, "initial_balance_kind_invalid"),
+            ({"type": UNKNOWN_TYPE}, "type_invalid"),
+            ({"credit_limit": NEGATIVE_CREDIT_LIMIT}, "credit_limit_negative"),
         ],
     )
     async def test_create_account_validation_fails(
@@ -250,12 +265,16 @@ class TestCreateAccount:
         )
 
         assert response.status_code == status.HTTP_422_UNPROCESSABLE_CONTENT, reason
-        assert "detail" in response.json()
+        # The broken field is the only reason: the rest of the body is valid
+        assert [error["loc"] for error in response.json()["errors"]] == [
+            ["body", *payload_update]
+        ], reason
 
     @pytest.mark.parametrize(
         "missing_field",
         [
             "name",
+            "type",
             "currency_code",
         ],
     )
@@ -277,7 +296,7 @@ class TestCreateAccount:
         )
 
         assert response.status_code == status.HTTP_422_UNPROCESSABLE_CONTENT, missing_field
-        assert "detail" in response.json()
+        assert_validation_error(response, ["body", missing_field], FieldErrorCode.MISSING)
 
     async def test_create_account_with_existing_initial_balance(
         self,
@@ -468,6 +487,41 @@ class TestCreateAccount:
 
         assert response.status_code == status.HTTP_401_UNAUTHORIZED
         assert "detail" in response.json()
+
+    async def test_create_account_with_credit_limit_returns_it(
+        self,
+        client: AsyncClient,
+        authenticated_user: AuthenticatedUser,
+        active_currency: CurrencyData,
+    ):
+        response = await client.post(
+            API_ACCOUNTS,
+            json=account_payload(currency_code=active_currency["code"], credit_limit=CREDIT_LIMIT),
+            headers=authenticated_user["headers"],
+        )
+
+        assert response.status_code == status.HTTP_201_CREATED
+        assert response.json()["type"] == AccountType.BANK
+        assert response.json()["credit_limit"] == CREDIT_LIMIT
+
+    async def test_create_account_cash_with_credit_limit_returns_422(
+        self,
+        client: AsyncClient,
+        authenticated_user: AuthenticatedUser,
+        active_currency: CurrencyData,
+    ):
+        response = await client.post(
+            API_ACCOUNTS,
+            json=account_payload(
+                currency_code=active_currency["code"],
+                account_type=AccountType.CASH,
+                credit_limit=CREDIT_LIMIT,
+            ),
+            headers=authenticated_user["headers"],
+        )
+
+        assert response.status_code == status.HTTP_422_UNPROCESSABLE_CONTENT
+        assert_validation_error(response, ["body", "credit_limit"], FieldErrorCode.NOT_ALLOWED)
 
 
 class TestGetAccounts:
@@ -788,7 +842,7 @@ class TestGetAccountById:
         authenticated_user: AuthenticatedUser,
     ):
         response = await client.get(
-            f"{API_ACCOUNTS}/999",
+            f"{API_ACCOUNTS}/{UNKNOWN_ID}",
             headers=authenticated_user["headers"],
         )
 
@@ -818,7 +872,7 @@ class TestGetAccountById:
         headers = other_authenticated_user["headers"]
 
         foreign = await client.get(f"{API_ACCOUNTS}/{created_account['id']}", headers=headers)
-        missing = await client.get(f"{API_ACCOUNTS}/999", headers=headers)
+        missing = await client.get(f"{API_ACCOUNTS}/{UNKNOWN_ID}", headers=headers)
 
         assert foreign.status_code == status.HTTP_404_NOT_FOUND
         assert foreign.status_code == missing.status_code
@@ -894,7 +948,7 @@ class TestUpdateAccount:
     ):
         response = await client.put(
             f"{API_ACCOUNTS}/{created_account['id']}",
-            json={"name": "Renamed Account"},
+            json=account_update_payload("Renamed Account"),
             headers=authenticated_user["headers"],
         )
 
@@ -916,7 +970,10 @@ class TestUpdateAccount:
     ):
         response = await client.put(
             f"{API_ACCOUNTS}/{created_account['id']}",
-            json={"name": "Renamed Account", "currency_code": inactive_currency["code"]},
+            json={
+                **account_update_payload("Renamed Account"),
+                "currency_code": inactive_currency["code"],
+            },
             headers=authenticated_user["headers"],
         )
 
@@ -931,7 +988,7 @@ class TestUpdateAccount:
     ):
         response = await client.put(
             f"{API_ACCOUNTS}/{archived_account['id']}",
-            json={"name": "Renamed Closed Card"},
+            json=account_update_payload("Renamed Closed Card"),
             headers=authenticated_user["headers"],
         )
 
@@ -950,7 +1007,7 @@ class TestUpdateAccount:
     ):
         response = await client.put(
             f"{API_ACCOUNTS}/{created_account['id']}",
-            json={"name": created_account["name"]},
+            json=account_update_payload(created_account["name"]),
             headers=authenticated_user["headers"],
         )
 
@@ -972,7 +1029,7 @@ class TestUpdateAccount:
 
         response = await client.put(
             f"{API_ACCOUNTS}/{other_account['id']}",
-            json={"name": created_account["name"]},
+            json=account_update_payload(created_account["name"]),
             headers=authenticated_user["headers"],
         )
 
@@ -985,8 +1042,8 @@ class TestUpdateAccount:
         authenticated_user: AuthenticatedUser,
     ):
         response = await client.put(
-            f"{API_ACCOUNTS}/999",
-            json={"name": "Renamed Account"},
+            f"{API_ACCOUNTS}/{UNKNOWN_ID}",
+            json=account_update_payload("Renamed Account"),
             headers=authenticated_user["headers"],
         )
 
@@ -1001,7 +1058,7 @@ class TestUpdateAccount:
     ):
         response = await client.put(
             f"{API_ACCOUNTS}/{created_account['id']}",
-            json={"name": "Renamed Account"},
+            json=account_update_payload("Renamed Account"),
             headers=other_authenticated_user["headers"],
         )
 
@@ -1009,13 +1066,14 @@ class TestUpdateAccount:
         assert "detail" in response.json()
 
     @pytest.mark.parametrize(
-        "payload, reason",
+        "payload_update, reason",
         [
             ({"name": ""}, "empty_name"),
             ({"name": "   "}, "blank_name"),
             ({"name": "a" * 101}, "name_too_long"),
             ({"name": None}, "name_null"),
-            ({}, "missing_name"),
+            ({"type": UNKNOWN_TYPE}, "type_invalid"),
+            ({"credit_limit": NEGATIVE_CREDIT_LIMIT}, "credit_limit_negative"),
         ],
     )
     async def test_update_account_validation_fails(
@@ -1023,9 +1081,13 @@ class TestUpdateAccount:
         client: AsyncClient,
         authenticated_user: AuthenticatedUser,
         created_account: AccountData,
-        payload: dict[str, object],
+        payload_update: dict[str, object],
         reason: str,
     ):
+        payload = account_update_payload(created_account["name"])
+
+        payload.update(payload_update)
+
         response = await client.put(
             f"{API_ACCOUNTS}/{created_account['id']}",
             json=payload,
@@ -1033,7 +1095,38 @@ class TestUpdateAccount:
         )
 
         assert response.status_code == status.HTTP_422_UNPROCESSABLE_CONTENT, reason
-        assert "detail" in response.json()
+        # The broken field is the only reason: the rest of the body is valid
+        assert [error["loc"] for error in response.json()["errors"]] == [
+            ["body", *payload_update]
+        ], reason
+
+    @pytest.mark.parametrize(
+        "missing_field",
+        [
+            "name",
+            "type",
+            "credit_limit",
+        ],
+    )
+    async def test_update_account_required_fields_missing(
+        self,
+        client: AsyncClient,
+        authenticated_user: AuthenticatedUser,
+        created_account: AccountData,
+        missing_field: str,
+    ):
+        payload = account_update_payload(created_account["name"])
+
+        payload.pop(missing_field)
+
+        response = await client.put(
+            f"{API_ACCOUNTS}/{created_account['id']}",
+            json=payload,
+            headers=authenticated_user["headers"],
+        )
+
+        assert response.status_code == status.HTTP_422_UNPROCESSABLE_CONTENT, missing_field
+        assert_validation_error(response, ["body", missing_field], FieldErrorCode.MISSING)
 
     async def test_update_account_invalid_id(
         self,
@@ -1042,7 +1135,7 @@ class TestUpdateAccount:
     ):
         response = await client.put(
             f"{API_ACCOUNTS}/abc",
-            json={"name": "Renamed Account"},
+            json=account_update_payload("Renamed Account"),
             headers=authenticated_user["headers"],
         )
 
@@ -1056,11 +1149,133 @@ class TestUpdateAccount:
     ):
         response = await client.put(
             f"{API_ACCOUNTS}/{created_account['id']}",
-            json={"name": "Renamed Account"},
+            json=account_update_payload("Renamed Account"),
         )
 
         assert response.status_code == status.HTTP_401_UNAUTHORIZED
         assert "detail" in response.json()
+
+    async def test_update_account_changes_type_and_credit_limit(
+        self,
+        client: AsyncClient,
+        authenticated_user: AuthenticatedUser,
+        created_account: AccountData,
+    ):
+        response = await client.put(
+            f"{API_ACCOUNTS}/{created_account['id']}",
+            json=account_update_payload(
+                created_account["name"], account_type=AccountType.OTHER, credit_limit=CREDIT_LIMIT
+            ),
+            headers=authenticated_user["headers"],
+        )
+
+        assert response.status_code == status.HTTP_200_OK
+        assert response.json()["type"] == AccountType.OTHER
+        assert response.json()["credit_limit"] == CREDIT_LIMIT
+
+    async def test_update_account_cash_with_credit_limit_returns_422_and_keeps_account(
+        self,
+        client: AsyncClient,
+        authenticated_user: AuthenticatedUser,
+        active_currency: CurrencyData,
+    ):
+        headers = authenticated_user["headers"]
+        account = await create_account(
+            client,
+            account_payload(currency_code=active_currency["code"], credit_limit=CREDIT_LIMIT),
+            headers,
+        )
+
+        response = await client.put(
+            f"{API_ACCOUNTS}/{account['id']}",
+            json=account_update_payload(
+                account["name"], account_type=AccountType.CASH, credit_limit=CREDIT_LIMIT
+            ),
+            headers=headers,
+        )
+
+        assert response.status_code == status.HTTP_422_UNPROCESSABLE_CONTENT
+        assert_validation_error(response, ["body", "credit_limit"], FieldErrorCode.NOT_ALLOWED)
+
+        unchanged = (await client.get(f"{API_ACCOUNTS}/{account['id']}", headers=headers)).json()
+        assert unchanged["type"] == AccountType.BANK
+        assert unchanged["credit_limit"] == CREDIT_LIMIT
+
+    async def test_update_account_credit_limit_below_debt_allowed(
+        self,
+        client: AsyncClient,
+        authenticated_user: AuthenticatedUser,
+        active_currency: CurrencyData,
+    ):
+        """A limit is not enforced: it can drop below what the account already owes."""
+        headers = authenticated_user["headers"]
+        account = await create_account(
+            client,
+            account_payload(currency_code=active_currency["code"], credit_limit=CREDIT_LIMIT),
+            headers,
+        )
+        await create_transaction(
+            client,
+            transaction_payload(
+                amount=DEBT,
+                transaction_type="EXPENSE",
+                currency_code=active_currency["code"],
+                account_id=account["id"],
+            ),
+            headers,
+        )
+
+        response = await client.put(
+            f"{API_ACCOUNTS}/{account['id']}",
+            json=account_update_payload(account["name"], credit_limit=LOWER_CREDIT_LIMIT),
+            headers=headers,
+        )
+
+        assert response.status_code == status.HTTP_200_OK
+        assert response.json()["credit_limit"] == LOWER_CREDIT_LIMIT
+        assert response.json()["balance"] == f"-{DEBT}"
+
+    async def test_update_account_archived_changes_credit_limit(
+        self,
+        client: AsyncClient,
+        authenticated_user: AuthenticatedUser,
+        archived_account: AccountData,
+    ):
+        response = await client.put(
+            f"{API_ACCOUNTS}/{archived_account['id']}",
+            json=account_update_payload(archived_account["name"], credit_limit=CREDIT_LIMIT),
+            headers=authenticated_user["headers"],
+        )
+
+        assert response.status_code == status.HTTP_200_OK
+        assert response.json()["credit_limit"] == CREDIT_LIMIT
+
+    async def test_update_account_without_credit_limit_returns_422_and_keeps_limit(
+        self,
+        client: AsyncClient,
+        authenticated_user: AuthenticatedUser,
+        active_currency: CurrencyData,
+    ):
+        """A rename without the field must not reset the limit to zero."""
+        headers = authenticated_user["headers"]
+        account = await create_account(
+            client,
+            account_payload(currency_code=active_currency["code"], credit_limit=CREDIT_LIMIT),
+            headers,
+        )
+        payload = account_update_payload("Renamed Account")
+        del payload["credit_limit"]
+
+        response = await client.put(
+            f"{API_ACCOUNTS}/{account['id']}", json=payload, headers=headers
+        )
+
+        assert response.status_code == status.HTTP_422_UNPROCESSABLE_CONTENT
+        assert_validation_error(response, ["body", "credit_limit"], FieldErrorCode.MISSING)
+
+        unchanged = (await client.get(f"{API_ACCOUNTS}/{account['id']}", headers=headers)).json()
+        assert unchanged["name"] == account["name"]
+        assert unchanged["credit_limit"] == CREDIT_LIMIT
 
 
 class TestArchiveAccount:
@@ -1117,7 +1332,7 @@ class TestArchiveAccount:
         authenticated_user: AuthenticatedUser,
     ):
         response = await client.delete(
-            f"{API_ACCOUNTS}/999",
+            f"{API_ACCOUNTS}/{UNKNOWN_ID}",
             headers=authenticated_user["headers"],
         )
 
@@ -1212,7 +1427,7 @@ class TestRestoreAccount:
         authenticated_user: AuthenticatedUser,
     ):
         response = await client.post(
-            f"{API_ACCOUNTS}/999/restore",
+            f"{API_ACCOUNTS}/{UNKNOWN_ID}/restore",
             headers=authenticated_user["headers"],
         )
 
@@ -1471,7 +1686,7 @@ class TestReconcileAccount:
         authenticated_user: AuthenticatedUser,
     ):
         response = await client.post(
-            f"{API_ACCOUNTS}/999/reconcile",
+            f"{API_ACCOUNTS}/{UNKNOWN_ID}/reconcile",
             json={"actual_balance": "500.00"},
             headers=authenticated_user["headers"],
         )

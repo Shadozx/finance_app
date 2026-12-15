@@ -29,3 +29,5 @@ class CategorySummaryRow(NamedTuple):
     category_id: int | None
     category_name: str | None
     total: Decimal
+    parent_id: int | None = None
+    parent_name: str | None = None

@@ -23,6 +23,7 @@ from tests.integration.endpoints.types import (
     CurrencyData,
     TransferData,
 )
+from tests.integration.helpers import UNKNOWN_ID
 
 API_TRANSFERS = "/api/v1/transfers"
 
@@ -265,7 +266,7 @@ class TestCreateTransfer:
     ):
         payload = transfer_payload(
             from_account_id=created_account["id"],
-            to_account_id=999,
+            to_account_id=UNKNOWN_ID,
         )
 
         response = await client.post(

@@ -23,6 +23,10 @@ from app.services import validators
 
 logger = structlog.get_logger()
 
+BUDGET_ALREADY_EXISTS_MESSAGE = (
+    "Budget for this category, currency, period and subcategories setting already exists"
+)
+
 
 class BudgetService:
     def __init__(
@@ -95,11 +99,14 @@ class BudgetService:
         user_id: int,
     ) -> BudgetResponse:
         if await self.budget_repository.find_same_budget(
-            user_id, data.category_id, data.currency_code, data.start_date, data.end_date
+            user_id,
+            data.category_id,
+            data.currency_code,
+            data.start_date,
+            data.end_date,
+            include_subcategories=data.include_subcategories,
         ):
-            raise ValueExistsException(
-                "Budget for this category, currency and period already exists", loc=()
-            )
+            raise ValueExistsException(BUDGET_ALREADY_EXISTS_MESSAGE, loc=())
 
         await validators.validate_category(
             self.category_repository,
@@ -119,6 +126,7 @@ class BudgetService:
             category_id=data.category_id,
             start_date=data.start_date,
             end_date=data.end_date,
+            include_subcategories=data.include_subcategories,
             user_id=user_id,
         )
 
@@ -137,12 +145,15 @@ class BudgetService:
         user_id: int,
     ) -> BudgetResponse:
         duplicate = await self.budget_repository.find_same_budget(
-            user_id, data.category_id, data.currency_code, data.start_date, data.end_date
+            user_id,
+            data.category_id,
+            data.currency_code,
+            data.start_date,
+            data.end_date,
+            include_subcategories=data.include_subcategories,
         )
         if duplicate and duplicate.id != budget_id:
-            raise ValueExistsException(
-                "Budget for this category, currency and period already exists", loc=()
-            )
+            raise ValueExistsException(BUDGET_ALREADY_EXISTS_MESSAGE, loc=())
 
         existing_budget = await validators.validate_budget(
             self.budget_repository, user_id, budget_id
@@ -173,6 +184,7 @@ class BudgetService:
         existing_budget.category_id = data.category_id
         existing_budget.start_date = data.start_date
         existing_budget.end_date = data.end_date
+        existing_budget.include_subcategories = data.include_subcategories
 
         updated_budget = await self.budget_repository.update(existing_budget)
 

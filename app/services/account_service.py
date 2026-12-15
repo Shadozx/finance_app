@@ -55,7 +55,9 @@ class AccountService:
 
         new_account = Account(
             name=data.name,
+            type=data.type,
             currency_code=data.currency_code,
+            credit_limit=data.credit_limit,
             user_id=user_id,
         )
 
@@ -142,6 +144,8 @@ class AccountService:
             raise ValueExistsException("Account with this name exists", loc=("name",))
 
         existing_account.name = data.name
+        existing_account.type = data.type
+        existing_account.credit_limit = data.credit_limit
 
         updated_account = await self.account_repository.update(existing_account)
 
@@ -266,14 +270,6 @@ class AccountService:
                 "Account is not archived", code=ErrorCode.ALREADY_IN_STATE
             )
 
-        duplicate = await self.account_repository.get_by_user_and_name(
-            user_id,
-            existing_account.name,
-        )
-
-        if duplicate and duplicate.id != account_id and duplicate.archived_at is None:
-            raise ValueExistsException("Active account with this name already exists")
-
         await self.account_repository.restore(existing_account)
 
         await self.unit_of_work.commit()
@@ -288,7 +284,9 @@ class AccountService:
         return AccountResponse(
             id=account.id,
             name=account.name,
+            type=account.type,
             currency_code=account.currency_code,
+            credit_limit=account.credit_limit,
             balance=balance,
             archived_at=account.archived_at,
             created_at=account.created_at,

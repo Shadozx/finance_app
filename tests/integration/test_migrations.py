@@ -9,12 +9,13 @@ import pytest
 from alembic.config import Config
 from sessionwarden import SessionRevocationReason
 from sqlalchemy import Connection, inspect, make_url, text
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
 from testcontainers.postgres import PostgresContainer
 
 from alembic import command
 from app.core import Base
-from app.models import CategoryType, TransactionKind, TransactionType
+from app.models import AccountType, CategoryType, TransactionKind, TransactionType
 from tests.auth_defaults import INITIAL_PASSWORD_VERSION, INITIAL_REFRESH_GENERATION
 
 ALEMBIC_INI = Path(__file__).resolve().parents[2] / "alembic.ini"
@@ -35,6 +36,29 @@ REFRESH_TOKEN_HASH_REVISION = "f90bd8d1e5b1"
 SESSION_REVOCATION_REVISION = "8ba7b4d10ebb"
 REFRESH_GENERATION_REVISION = "e15e6b228c4b"
 PASSWORD_VERSION_REVISION = "e6dbc97b18b9"
+USERNAME_CASE_REVISION = "3a435a909cd2"
+CATEGORY_PARENT_REVISION = "744cae7a880f"
+BUDGET_SUBCATEGORIES_REVISION = "2714efbb43ab"
+ACCOUNT_TYPE_REVISION = "5daa694d6411"
+
+USERNAME = "TestUser"
+USERNAME_OTHER_CASE = USERNAME.lower()
+OTHER_USER_EMAIL = "other_user@test.com"
+OLD_USERNAME_CONSTRAINT = "users_username_key"
+OWN_PARENT_CONSTRAINT = "check_category_not_own_parent"
+CATEGORY_NAME = "Food"
+OTHER_CATEGORY_NAME = "Transport"
+USERNAME_INDEX = "uq_users_username_lower"
+OLD_BUDGET_CONSTRAINT = "uq_budget_user_category_currency_period"
+BUDGET_CONSTRAINT = "uq_budget_user_category_currency_period_subcategories"
+BUDGET_AMOUNT = Decimal("5000.00")
+BUDGET_START = date(2026, 1, 1)
+BUDGET_END = date(2026, 1, 31)
+CREDIT_LIMIT_CONSTRAINT = "check_account_credit_limit_non_negative"
+CASH_CREDIT_LIMIT_CONSTRAINT = "check_account_cash_credit_limit_zero"
+CREDIT_LIMIT = Decimal("5000.00")
+NO_CREDIT_LIMIT = Decimal("0")
+NEGATIVE_CREDIT_LIMIT = Decimal("-0.01")
 
 # Every user_sessions column that exists before the refresh generation is added
 USER_SESSION_COLUMNS_BEFORE_REFRESH_GENERATION = (
@@ -45,6 +69,17 @@ USER_SESSION_COLUMNS_BEFORE_REFRESH_GENERATION = (
 # Every users column that exists before the password version is added
 USER_COLUMNS_BEFORE_PASSWORD_VERSION = (
     "id, username, email, hashed_password, created_at, password_changed_at"
+)
+
+# Every accounts column that exists before the type and the credit limit are added
+ACCOUNT_COLUMNS_BEFORE_TYPE = (
+    "id, name, currency_code, user_id, archived_at, created_at, updated_at"
+)
+
+# Every budgets column that exists before include_subcategories is added
+BUDGET_COLUMNS_BEFORE_SUBCATEGORIES = (
+    "id, name, amount, currency_code, user_id, category_id, start_date, end_date,"
+    " created_at, updated_at"
 )
 
 
@@ -102,6 +137,16 @@ async def insert(engine: AsyncEngine, statement: str, **parameters):
         result = await connection.execute(text(statement), parameters)
 
         return result.scalar_one() if result.returns_rows else None
+
+
+async def constraint_exists(engine: AsyncEngine, name: str) -> bool:
+    async with engine.connect() as connection:
+        result = await connection.execute(
+            text("SELECT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = :name)"),
+            {"name": name},
+        )
+
+        return result.scalar_one()
 
 
 async def fetch_row(engine: AsyncEngine, statement: str):
@@ -178,6 +223,7 @@ class TestMigrations:
     @pytest.mark.parametrize(
         "type_name, declared_enum",
         [
+            ("accounttype", AccountType),
             ("categorytype", CategoryType),
             ("transactiontype", TransactionType),
             ("transactionkind", TransactionKind),
@@ -222,6 +268,62 @@ class TestDataMigrations:
             hashed_password="hashed_password",
         )
 
+    async def insert_user_named(
+        self, engine: AsyncEngine, username: str, email: str | None = None
+    ) -> int:
+        return await insert(
+            engine,
+            "INSERT INTO users (username, email, hashed_password, created_at,"
+            " password_changed_at, password_version)"
+            " VALUES (:username, :email, :hashed_password, now(), now(), :password_version)"
+            " RETURNING id",
+            username=username,
+            email=email or f"{username}@test.com",
+            hashed_password="hashed_password",
+            password_version=INITIAL_PASSWORD_VERSION,
+        )
+
+    async def insert_category_named(self, engine: AsyncEngine, user_id: int, name: str) -> int:
+        return await insert(
+            engine,
+            "INSERT INTO categories (name, type, user_id, created_at, updated_at)"
+            " VALUES (:name, 'ANY', :user_id, now(), now()) RETURNING id",
+            name=name,
+            user_id=user_id,
+        )
+
+    async def insert_budget(
+        self,
+        engine: AsyncEngine,
+        user_id: int,
+        category_id: int,
+        *,
+        include_subcategories: bool | None = None,
+    ) -> int:
+        """Leaves include_subcategories out of the statement when it is not given."""
+
+        include_subcategories_column = (
+            "" if include_subcategories is None else ", include_subcategories"
+        )
+        include_subcategories_value = (
+            "" if include_subcategories is None else ", :include_subcategories"
+        )
+
+        return await insert(
+            engine,
+            "INSERT INTO budgets (amount, currency_code, user_id, category_id, start_date,"
+            f" end_date, created_at, updated_at{include_subcategories_column})"
+            " VALUES (:amount, :currency_code, :user_id, :category_id, :start_date,"
+            f" :end_date, now(), now(){include_subcategories_value}) RETURNING id",
+            amount=BUDGET_AMOUNT,
+            currency_code=CURRENCY_CODE,
+            user_id=user_id,
+            category_id=category_id,
+            start_date=BUDGET_START,
+            end_date=BUDGET_END,
+            include_subcategories=include_subcategories,
+        )
+
     async def insert_category(self, engine: AsyncEngine, user_id: int) -> int:
         return await insert(
             engine,
@@ -238,6 +340,27 @@ class TestDataMigrations:
             " VALUES (:name, :currency_code, :user_id, NULL, now()) RETURNING id",
             name="Card",
             currency_code=CURRENCY_CODE,
+            user_id=user_id,
+        )
+
+    async def insert_typed_account(
+        self,
+        engine: AsyncEngine,
+        user_id: int,
+        *,
+        account_type: str | None,
+        credit_limit: Decimal = NO_CREDIT_LIMIT,
+    ) -> int:
+        return await insert(
+            engine,
+            "INSERT INTO accounts (name, type, currency_code, credit_limit, user_id,"
+            " created_at, updated_at)"
+            " VALUES (:name, :type, :currency_code, :credit_limit, :user_id, now(), now())"
+            " RETURNING id",
+            name="Card",
+            type=account_type,
+            currency_code=CURRENCY_CODE,
+            credit_limit=credit_limit,
             user_id=user_id,
         )
 
@@ -854,3 +977,349 @@ class TestDataMigrations:
 
         assert repeated_result.ids == expected_ids
         assert repeated_result.types == expected_types
+
+    async def test_username_case_upgrade_case_insensitive_duplicate_raises_integrity_error(
+        self,
+        migrations_engine: AsyncEngine,
+        alembic_config: Config,
+    ):
+        await upgrade(migrations_engine, alembic_config, before(USERNAME_CASE_REVISION))
+        await self.insert_user_named(migrations_engine, USERNAME)
+        await self.insert_user_named(migrations_engine, USERNAME_OTHER_CASE)
+
+        with pytest.raises(IntegrityError, match=USERNAME_INDEX):
+            await upgrade(migrations_engine, alembic_config, USERNAME_CASE_REVISION)
+
+        assert await constraint_exists(migrations_engine, OLD_USERNAME_CONSTRAINT)
+
+    async def test_username_case_upgrade_keeps_existing_usernames(
+        self,
+        migrations_engine: AsyncEngine,
+        alembic_config: Config,
+    ):
+        await upgrade(migrations_engine, alembic_config, before(USERNAME_CASE_REVISION))
+        await self.insert_user_named(migrations_engine, USERNAME)
+
+        await upgrade(migrations_engine, alembic_config, USERNAME_CASE_REVISION)
+
+        row = await fetch_row(migrations_engine, "SELECT username FROM users")
+        assert row.username == USERNAME
+
+    async def test_username_case_downgrade_exact_duplicate_raises_integrity_error(
+        self,
+        migrations_engine: AsyncEngine,
+        alembic_config: Config,
+    ):
+        await upgrade(migrations_engine, alembic_config, USERNAME_CASE_REVISION)
+        await downgrade(migrations_engine, alembic_config, before(USERNAME_CASE_REVISION))
+        await self.insert_user_named(migrations_engine, USERNAME_OTHER_CASE)
+
+        with pytest.raises(IntegrityError, match=OLD_USERNAME_CONSTRAINT):
+            await self.insert_user_named(
+                migrations_engine, USERNAME_OTHER_CASE, email=OTHER_USER_EMAIL
+            )
+
+    async def test_username_case_downgrade_case_insensitive_duplicate_allowed(
+        self,
+        migrations_engine: AsyncEngine,
+        alembic_config: Config,
+    ):
+        expected_usernames = [USERNAME, USERNAME_OTHER_CASE]
+        await upgrade(migrations_engine, alembic_config, USERNAME_CASE_REVISION)
+        await downgrade(migrations_engine, alembic_config, before(USERNAME_CASE_REVISION))
+
+        await self.insert_user_named(migrations_engine, USERNAME)
+        await self.insert_user_named(migrations_engine, USERNAME_OTHER_CASE)
+
+        row = await fetch_row(
+            migrations_engine,
+            "SELECT array_agg(username) AS usernames FROM users",
+        )
+        assert sorted(row.usernames) == sorted(expected_usernames)
+
+    async def test_username_case_downgrade_keeps_existing_usernames(
+        self,
+        migrations_engine: AsyncEngine,
+        alembic_config: Config,
+    ):
+        await upgrade(migrations_engine, alembic_config, USERNAME_CASE_REVISION)
+        await self.insert_user_named(migrations_engine, USERNAME)
+
+        await downgrade(migrations_engine, alembic_config, before(USERNAME_CASE_REVISION))
+
+        row = await fetch_row(migrations_engine, "SELECT username FROM users")
+        assert row.username == USERNAME
+
+    async def test_category_parent_upgrade_leaves_existing_categories_top_level(
+        self,
+        migrations_engine: AsyncEngine,
+        alembic_config: Config,
+    ):
+        await upgrade(migrations_engine, alembic_config, before(CATEGORY_PARENT_REVISION))
+        user_id = await self.insert_user_named(migrations_engine, USERNAME)
+        await self.insert_category_named(migrations_engine, user_id, CATEGORY_NAME)
+        await self.insert_category_named(migrations_engine, user_id, OTHER_CATEGORY_NAME)
+
+        await upgrade(migrations_engine, alembic_config, CATEGORY_PARENT_REVISION)
+
+        row = await fetch_row(
+            migrations_engine,
+            "SELECT count(*) AS categories, count(parent_id) AS with_parent FROM categories",
+        )
+        assert row.categories == 2
+        assert row.with_parent == 0
+
+    async def test_category_parent_upgrade_own_parent_raises_integrity_error(
+        self,
+        migrations_engine: AsyncEngine,
+        alembic_config: Config,
+    ):
+        await upgrade(migrations_engine, alembic_config, CATEGORY_PARENT_REVISION)
+        user_id = await self.insert_user_named(migrations_engine, USERNAME)
+        category_id = await self.insert_category_named(migrations_engine, user_id, CATEGORY_NAME)
+
+        with pytest.raises(IntegrityError, match=OWN_PARENT_CONSTRAINT):
+            await insert(
+                migrations_engine,
+                "UPDATE categories SET parent_id = id WHERE id = :category_id",
+                category_id=category_id,
+            )
+
+    async def test_category_parent_downgrade_removes_parent_column_and_keeps_categories(
+        self,
+        migrations_engine: AsyncEngine,
+        alembic_config: Config,
+    ):
+        await upgrade(migrations_engine, alembic_config, CATEGORY_PARENT_REVISION)
+        user_id = await self.insert_user_named(migrations_engine, USERNAME)
+        await self.insert_category_named(migrations_engine, user_id, CATEGORY_NAME)
+
+        await downgrade(migrations_engine, alembic_config, before(CATEGORY_PARENT_REVISION))
+
+        row = await fetch_row(
+            migrations_engine,
+            "SELECT (SELECT count(*) FROM categories) AS categories,"
+            " (SELECT count(*) FROM information_schema.columns"
+            "  WHERE table_name = 'categories' AND column_name = 'parent_id') AS parent_columns",
+        )
+        assert row.categories == 1
+        assert row.parent_columns == 0
+        assert not await constraint_exists(migrations_engine, OWN_PARENT_CONSTRAINT)
+
+    async def test_budget_subcategories_upgrade_backfills_true_and_keeps_other_columns(
+        self,
+        migrations_engine: AsyncEngine,
+        alembic_config: Config,
+    ):
+        await upgrade(migrations_engine, alembic_config, before(BUDGET_SUBCATEGORIES_REVISION))
+        user_id = await self.insert_user_named(migrations_engine, USERNAME)
+        category_id = await self.insert_category_named(migrations_engine, user_id, CATEGORY_NAME)
+        await self.insert_budget(migrations_engine, user_id, category_id)
+        select_columns = f"SELECT {BUDGET_COLUMNS_BEFORE_SUBCATEGORIES}"
+        seeded_budget = await fetch_row(migrations_engine, f"{select_columns} FROM budgets")
+
+        await upgrade(migrations_engine, alembic_config, BUDGET_SUBCATEGORIES_REVISION)
+
+        migrated_budget = await fetch_row(
+            migrations_engine, f"{select_columns}, include_subcategories FROM budgets"
+        )
+        assert migrated_budget.include_subcategories is True
+        assert tuple(migrated_budget)[:-1] == tuple(seeded_budget)
+
+    async def test_budget_subcategories_upgrade_null_include_subcategories_raises_integrity_error(
+        self,
+        migrations_engine: AsyncEngine,
+        alembic_config: Config,
+    ):
+        await upgrade(migrations_engine, alembic_config, BUDGET_SUBCATEGORIES_REVISION)
+        user_id = await self.insert_user_named(migrations_engine, USERNAME)
+        category_id = await self.insert_category_named(migrations_engine, user_id, CATEGORY_NAME)
+
+        with pytest.raises(IntegrityError, match="include_subcategories"):
+            await self.insert_budget(migrations_engine, user_id, category_id)
+
+    async def test_budget_subcategories_upgrade_replaces_unique_constraint(
+        self,
+        migrations_engine: AsyncEngine,
+        alembic_config: Config,
+    ):
+        await upgrade(migrations_engine, alembic_config, BUDGET_SUBCATEGORIES_REVISION)
+
+        assert not await constraint_exists(migrations_engine, OLD_BUDGET_CONSTRAINT)
+        assert await constraint_exists(migrations_engine, BUDGET_CONSTRAINT)
+
+    async def test_budget_subcategories_upgrade_true_and_false_budgets_allowed(
+        self,
+        migrations_engine: AsyncEngine,
+        alembic_config: Config,
+    ):
+        await upgrade(migrations_engine, alembic_config, BUDGET_SUBCATEGORIES_REVISION)
+        user_id = await self.insert_user_named(migrations_engine, USERNAME)
+        category_id = await self.insert_category_named(migrations_engine, user_id, CATEGORY_NAME)
+
+        await self.insert_budget(
+            migrations_engine, user_id, category_id, include_subcategories=True
+        )
+        await self.insert_budget(
+            migrations_engine, user_id, category_id, include_subcategories=False
+        )
+
+        row = await fetch_row(migrations_engine, "SELECT count(*) AS budgets FROM budgets")
+        assert row.budgets == 2
+
+    async def test_budget_subcategories_upgrade_same_include_subcategories_raises_integrity_error(
+        self,
+        migrations_engine: AsyncEngine,
+        alembic_config: Config,
+    ):
+        await upgrade(migrations_engine, alembic_config, BUDGET_SUBCATEGORIES_REVISION)
+        user_id = await self.insert_user_named(migrations_engine, USERNAME)
+        category_id = await self.insert_category_named(migrations_engine, user_id, CATEGORY_NAME)
+        await self.insert_budget(
+            migrations_engine, user_id, category_id, include_subcategories=False
+        )
+
+        with pytest.raises(IntegrityError, match=BUDGET_CONSTRAINT):
+            await self.insert_budget(
+                migrations_engine, user_id, category_id, include_subcategories=False
+            )
+
+    async def test_budget_subcategories_downgrade_removes_column_and_restores_old_constraint(
+        self,
+        migrations_engine: AsyncEngine,
+        alembic_config: Config,
+    ):
+        await upgrade(migrations_engine, alembic_config, BUDGET_SUBCATEGORIES_REVISION)
+        user_id = await self.insert_user_named(migrations_engine, USERNAME)
+        category_id = await self.insert_category_named(migrations_engine, user_id, CATEGORY_NAME)
+        await self.insert_budget(
+            migrations_engine, user_id, category_id, include_subcategories=False
+        )
+
+        await downgrade(migrations_engine, alembic_config, before(BUDGET_SUBCATEGORIES_REVISION))
+
+        row = await fetch_row(
+            migrations_engine,
+            "SELECT (SELECT count(*) FROM budgets) AS budgets,"
+            " (SELECT count(*) FROM information_schema.columns"
+            "  WHERE table_name = 'budgets' AND column_name = 'include_subcategories')"
+            " AS include_subcategories_columns",
+        )
+        assert row.budgets == 1
+        assert row.include_subcategories_columns == 0
+        assert not await constraint_exists(migrations_engine, BUDGET_CONSTRAINT)
+        assert await constraint_exists(migrations_engine, OLD_BUDGET_CONSTRAINT)
+
+    async def test_budget_subcategories_downgrade_true_and_false_budgets_raises_integrity_error(
+        self,
+        migrations_engine: AsyncEngine,
+        alembic_config: Config,
+    ):
+        await upgrade(migrations_engine, alembic_config, BUDGET_SUBCATEGORIES_REVISION)
+        user_id = await self.insert_user_named(migrations_engine, USERNAME)
+        category_id = await self.insert_category_named(migrations_engine, user_id, CATEGORY_NAME)
+        await self.insert_budget(
+            migrations_engine, user_id, category_id, include_subcategories=True
+        )
+        await self.insert_budget(
+            migrations_engine, user_id, category_id, include_subcategories=False
+        )
+
+        with pytest.raises(IntegrityError, match=OLD_BUDGET_CONSTRAINT):
+            await downgrade(
+                migrations_engine, alembic_config, before(BUDGET_SUBCATEGORIES_REVISION)
+            )
+
+        assert await constraint_exists(migrations_engine, BUDGET_CONSTRAINT)
+
+    async def test_account_type_upgrade_backfills_bank_without_credit_limit_and_keeps_other_columns(
+        self,
+        migrations_engine: AsyncEngine,
+        alembic_config: Config,
+    ):
+        await upgrade(migrations_engine, alembic_config, before(ACCOUNT_TYPE_REVISION))
+        user_id = await self.insert_user_named(migrations_engine, USERNAME)
+        # The accounts table has not changed between the category type and this revision
+        await self.insert_account_before_category_type(migrations_engine, user_id)
+        select_columns = f"SELECT {ACCOUNT_COLUMNS_BEFORE_TYPE}"
+        seeded_account = await fetch_row(migrations_engine, f"{select_columns} FROM accounts")
+
+        await upgrade(migrations_engine, alembic_config, ACCOUNT_TYPE_REVISION)
+
+        migrated_account = await fetch_row(
+            migrations_engine, f"{select_columns}, type, credit_limit FROM accounts"
+        )
+        assert migrated_account.type == AccountType.BANK
+        assert migrated_account.credit_limit == NO_CREDIT_LIMIT
+        assert tuple(migrated_account)[:-2] == tuple(seeded_account)
+
+    async def test_account_type_upgrade_null_type_raises_integrity_error(
+        self,
+        migrations_engine: AsyncEngine,
+        alembic_config: Config,
+    ):
+        await upgrade(migrations_engine, alembic_config, ACCOUNT_TYPE_REVISION)
+        user_id = await self.insert_user_named(migrations_engine, USERNAME)
+
+        with pytest.raises(IntegrityError, match='"type"'):
+            await self.insert_typed_account(migrations_engine, user_id, account_type=None)
+
+    @pytest.mark.parametrize(
+        "account_type, credit_limit, constraint",
+        [
+            pytest.param(
+                AccountType.BANK, NEGATIVE_CREDIT_LIMIT, CREDIT_LIMIT_CONSTRAINT, id="negative"
+            ),
+            pytest.param(
+                AccountType.CASH, CREDIT_LIMIT, CASH_CREDIT_LIMIT_CONSTRAINT, id="cash_with_limit"
+            ),
+        ],
+    )
+    async def test_account_type_upgrade_credit_limit_check_raises_integrity_error(
+        self,
+        migrations_engine: AsyncEngine,
+        alembic_config: Config,
+        account_type: AccountType,
+        credit_limit: Decimal,
+        constraint: str,
+    ):
+        await upgrade(migrations_engine, alembic_config, ACCOUNT_TYPE_REVISION)
+        user_id = await self.insert_user_named(migrations_engine, USERNAME)
+
+        with pytest.raises(IntegrityError, match=constraint):
+            await self.insert_typed_account(
+                migrations_engine,
+                user_id,
+                account_type=account_type.value,
+                credit_limit=credit_limit,
+            )
+
+    async def test_account_type_downgrade_removes_columns_and_type_and_keeps_accounts(
+        self,
+        migrations_engine: AsyncEngine,
+        alembic_config: Config,
+    ):
+        await upgrade(migrations_engine, alembic_config, ACCOUNT_TYPE_REVISION)
+        user_id = await self.insert_user_named(migrations_engine, USERNAME)
+        await self.insert_typed_account(
+            migrations_engine,
+            user_id,
+            account_type=AccountType.BANK.value,
+            credit_limit=CREDIT_LIMIT,
+        )
+
+        await downgrade(migrations_engine, alembic_config, before(ACCOUNT_TYPE_REVISION))
+
+        row = await fetch_row(
+            migrations_engine,
+            "SELECT (SELECT count(*) FROM accounts) AS accounts,"
+            " (SELECT count(*) FROM information_schema.columns"
+            "  WHERE table_name = 'accounts' AND column_name IN ('type', 'credit_limit'))"
+            " AS added_columns,"
+            " (SELECT count(*) FROM pg_type WHERE typname = 'accounttype') AS account_types",
+        )
+        assert row.accounts == 1
+        assert row.added_columns == 0
+        assert row.account_types == 0
+        assert not await constraint_exists(migrations_engine, CREDIT_LIMIT_CONSTRAINT)
+        assert not await constraint_exists(migrations_engine, CASH_CREDIT_LIMIT_CONSTRAINT)

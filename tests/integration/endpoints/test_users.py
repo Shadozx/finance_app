@@ -499,6 +499,29 @@ class TestUpdateUsername:
 
         assert_field_error(response, ErrorCode.ALREADY_EXISTS, ["body", "new_username"])
 
+    async def test_update_username_other_user_username_other_case_conflicts(
+        self, client: AsyncClient, authenticated_user: AuthenticatedUser
+    ):
+        taken_username = "takenusername"
+        register_response = await client.post(
+            "/api/v1/auth/register",
+            json={
+                "email": "other@test.com",
+                "username": taken_username,
+                "password": authenticated_user["user"]["password"],
+            },
+        )
+        assert register_response.status_code == status.HTTP_201_CREATED
+
+        response = await client.put(
+            API_USERS_ME_UPDATE_USERNAME,
+            json={"new_username": taken_username.upper()},
+            headers=authenticated_user["headers"],
+        )
+
+        assert response.status_code == status.HTTP_409_CONFLICT
+        assert_field_error(response, ErrorCode.ALREADY_EXISTS, ["body", "new_username"])
+
     @pytest.mark.parametrize(
         "payload",
         [
@@ -554,6 +577,25 @@ class TestUpdateUsername:
         assert body["email"] == authenticated_user["user"]["email"]
         assert "password" not in body
         assert "hashed_password" not in body
+
+    async def test_update_username_own_username_other_case_succeeds(
+        self, client: AsyncClient, authenticated_user: AuthenticatedUser
+    ):
+        new_username = authenticated_user["user"]["username"].upper()
+
+        response = await client.put(
+            API_USERS_ME_UPDATE_USERNAME,
+            json={"new_username": new_username},
+            headers=authenticated_user["headers"],
+        )
+
+        assert response.status_code == status.HTTP_200_OK
+        assert response.json()["username"] == new_username
+
+        me_response = await client.get(API_USERS_ME, headers=authenticated_user["headers"])
+
+        assert me_response.status_code == status.HTTP_200_OK
+        assert me_response.json()["username"] == new_username
 
 
 class TestUpdatePassword:

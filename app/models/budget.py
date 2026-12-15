@@ -1,7 +1,16 @@
 from datetime import date
 from decimal import Decimal
 
-from sqlalchemy import CheckConstraint, Date, ForeignKey, Index, Numeric, String, UniqueConstraint
+from sqlalchemy import (
+    Boolean,
+    CheckConstraint,
+    Date,
+    ForeignKey,
+    Index,
+    Numeric,
+    String,
+    UniqueConstraint,
+)
 from sqlalchemy.orm import Mapped, mapped_column, validates
 
 from app.core import Base
@@ -27,6 +36,8 @@ class Budget(Base, TimestampMixin):
 
     end_date: Mapped[date] = mapped_column(Date)
 
+    include_subcategories: Mapped[bool] = mapped_column(Boolean, default=True)
+
     @validates("amount")
     def validate_amount(self, key, value):
         if value is None:
@@ -46,6 +57,7 @@ class Budget(Base, TimestampMixin):
             "currency_code",
             "start_date",
             "end_date",
-            name="uq_budget_user_category_currency_period",
+            "include_subcategories",
+            name="uq_budget_user_category_currency_period_subcategories",
         ),
     )

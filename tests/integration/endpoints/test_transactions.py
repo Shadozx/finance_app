@@ -6,7 +6,7 @@ from fastapi import status
 from httpx import AsyncClient
 
 from app.core.error_codes import ErrorCode, FieldErrorCode
-from app.models import CategoryType
+from app.models import AccountType, CategoryType
 from app.schemas.pagination import MAX_RECORD_PAGE_SIZE
 from app.schemas.validators import MAX_DATE_RANGE_DAYS, MAX_SPLITS
 from tests.integration.endpoints.helpers import (
@@ -32,6 +32,7 @@ from tests.integration.endpoints.types import (
     TransactionData,
     TransferData,
 )
+from tests.integration.helpers import UNKNOWN_ID
 
 API_TRANSACTIONS = "/api/v1/transactions"
 
@@ -40,6 +41,12 @@ EXTRA_FORBIDDEN = "extra_forbidden"
 
 # More pages than any test here creates rows for
 MAX_WALKED_PAGES = 20
+
+SUBCATEGORY_NAME = "Subcategory"
+SUBCATEGORY_AMOUNT = "40.00"
+CASH_EXPENSE = "100.00"
+PARENT_PART = "30.00"
+SUBCATEGORY_PART = "50.00"
 
 
 async def get_page(client: AsyncClient, headers: dict[str, str], **params: object) -> dict:
@@ -579,7 +586,9 @@ class TestCreateTransaction:
         active_currency: CurrencyData,
     ):
         payload = transaction_payload(
-            currency_code=active_currency["code"], category_id=999, account_id=created_account["id"]
+            currency_code=active_currency["code"],
+            category_id=UNKNOWN_ID,
+            account_id=created_account["id"],
         )
 
         response = await client.post(
@@ -687,7 +696,7 @@ class TestCreateTransaction:
     ):
         payload = transaction_payload(
             currency_code=active_currency["code"],
-            account_id=999,
+            account_id=UNKNOWN_ID,
         )
 
         response = await client.post(
@@ -1326,7 +1335,7 @@ class TestCreateTransaction:
             account_id=created_account["id"],
             splits=[
                 split_payload(created_category["id"], "800.00"),
-                split_payload(999, "200.00"),
+                split_payload(UNKNOWN_ID, "200.00"),
             ],
         )
 
@@ -1355,6 +1364,38 @@ class TestCreateTransaction:
 
         assert response.status_code == status.HTTP_401_UNAUTHORIZED
         assert "detail" in response.json()
+
+    async def test_create_transaction_takes_cash_account_below_zero(
+        self,
+        client: AsyncClient,
+        authenticated_user: AuthenticatedUser,
+        active_currency: CurrencyData,
+    ):
+        """No account type blocks a balance below zero, cash included."""
+        headers = authenticated_user["headers"]
+        cash = await create_account(
+            client,
+            account_payload(
+                name="Cash", currency_code=active_currency["code"], account_type=AccountType.CASH
+            ),
+            headers,
+        )
+
+        response = await client.post(
+            API_TRANSACTIONS,
+            json=transaction_payload(
+                amount=CASH_EXPENSE,
+                transaction_type="EXPENSE",
+                currency_code=active_currency["code"],
+                account_id=cash["id"],
+            ),
+            headers=headers,
+        )
+
+        assert response.status_code == status.HTTP_201_CREATED
+
+        account = (await client.get(f"/api/v1/accounts/{cash['id']}", headers=headers)).json()
+        assert account["balance"] == f"-{CASH_EXPENSE}"
 
 
 class TestGetTransactions:
@@ -2211,6 +2252,56 @@ class TestGetTransactionsFilters:
         field_name = next(iter(params))
         assert response.json()["errors"][0]["loc"] == ["query", field_name]
 
+    async def test_get_transactions_filter_by_category_includes_subcategories(
+        self,
+        client: AsyncClient,
+        authenticated_user: AuthenticatedUser,
+        created_account: AccountData,
+        active_currency: CurrencyData,
+        created_category: CategoryData,
+    ):
+        """A subcategory's transaction is listed under the category; a receipt split across
+        the category and its subcategory is listed once."""
+        headers = authenticated_user["headers"]
+
+        subcategory = await create_category(
+            client, category_payload(SUBCATEGORY_NAME, parent_id=created_category["id"]), headers
+        )
+
+        subcategory_transaction = await create_transaction(
+            client,
+            transaction_payload(
+                amount=SUBCATEGORY_AMOUNT,
+                currency_code=active_currency["code"],
+                category_id=subcategory["id"],
+                account_id=created_account["id"],
+            ),
+            headers,
+        )
+
+        split_transaction = await create_transaction(
+            client,
+            transaction_payload(
+                amount=str(Decimal(PARENT_PART) + Decimal(SUBCATEGORY_PART)),
+                currency_code=active_currency["code"],
+                account_id=created_account["id"],
+                splits=[
+                    split_payload(created_category["id"], PARENT_PART),
+                    split_payload(subcategory["id"], SUBCATEGORY_PART),
+                ],
+            ),
+            headers,
+        )
+
+        response = await client.get(
+            API_TRANSACTIONS, params={"category_id": created_category["id"]}, headers=headers
+        )
+
+        assert response.status_code == status.HTTP_200_OK
+        assert sorted(transaction["id"] for transaction in response.json()["items"]) == sorted(
+            [subcategory_transaction["id"], split_transaction["id"]]
+        )
+
 
 class TestPaginationBoundaries:
     async def test_get_transactions_limit_above_max_fails(
@@ -2586,7 +2677,7 @@ class TestGetTransactionById:
         authenticated_user: AuthenticatedUser,
     ):
         response = await client.get(
-            f"{API_TRANSACTIONS}/999",
+            f"{API_TRANSACTIONS}/{UNKNOWN_ID}",
             headers=authenticated_user["headers"],
         )
 
@@ -2648,7 +2739,7 @@ class TestGetTransactionById:
         foreign = await client.get(
             f"{API_TRANSACTIONS}/{created_transaction['id']}", headers=headers
         )
-        missing = await client.get(f"{API_TRANSACTIONS}/999", headers=headers)
+        missing = await client.get(f"{API_TRANSACTIONS}/{UNKNOWN_ID}", headers=headers)
 
         assert foreign.status_code == status.HTTP_404_NOT_FOUND
         assert foreign.status_code == missing.status_code
@@ -3158,7 +3249,7 @@ class TestUpdateTransaction:
         )
 
         response = await client.put(
-            f"{API_TRANSACTIONS}/999",
+            f"{API_TRANSACTIONS}/{UNKNOWN_ID}",
             json=payload,
             headers=authenticated_user["headers"],
         )
@@ -3250,7 +3341,7 @@ class TestUpdateTransaction:
     ):
         payload = transaction_payload(
             currency_code=active_currency["code"],
-            category_id=999,
+            category_id=UNKNOWN_ID,
             account_id=created_transaction["account_id"],
         )
 
@@ -3881,7 +3972,7 @@ class TestDeleteTransaction:
         authenticated_user: AuthenticatedUser,
     ):
         response = await client.delete(
-            f"{API_TRANSACTIONS}/999",
+            f"{API_TRANSACTIONS}/{UNKNOWN_ID}",
             headers=authenticated_user["headers"],
         )
 

@@ -2,9 +2,15 @@ from datetime import datetime
 from decimal import Decimal
 from enum import Enum
 
-from pydantic import BaseModel, field_serializer, field_validator
+from pydantic import BaseModel, ValidationInfo, field_serializer, field_validator
 
-from app.schemas.validators import balance_validator, currency_code_validator, name_validator
+from app.models import AccountType
+from app.schemas.validators import (
+    balance_validator,
+    credit_limit_validator,
+    currency_code_validator,
+    name_validator,
+)
 
 
 class AccountStatus(str, Enum):
@@ -26,7 +32,10 @@ class InitialBalanceKind(str, Enum):
 
 class AccountCreate(BaseModel):
     name: str
+    # Above credit_limit: its validator reads the type from the fields validated before it
+    type: AccountType
     currency_code: str
+    credit_limit: Decimal = Decimal("0")
 
     initial_balance: Decimal = Decimal("0")
     initial_balance_kind: InitialBalanceKind = InitialBalanceKind.EXISTING
@@ -41,6 +50,11 @@ class AccountCreate(BaseModel):
     def validate_currency_code(cls, v: str) -> str:
         return currency_code_validator(v)
 
+    @field_validator("credit_limit")
+    @classmethod
+    def validate_credit_limit(cls, v: Decimal, info: ValidationInfo) -> Decimal:
+        return credit_limit_validator(v, info)
+
     @field_validator("initial_balance")
     @classmethod
     def validate_initial_balance(cls, v: Decimal) -> Decimal:
@@ -49,11 +63,19 @@ class AccountCreate(BaseModel):
 
 class AccountUpdate(BaseModel):
     name: str
+    # Above credit_limit: its validator reads the type from the fields validated before it
+    type: AccountType
+    credit_limit: Decimal
 
     @field_validator("name")
     @classmethod
     def validate_name(cls, v: str) -> str:
         return name_validator(v, "Account")
+
+    @field_validator("credit_limit")
+    @classmethod
+    def validate_credit_limit(cls, v: Decimal, info: ValidationInfo) -> Decimal:
+        return credit_limit_validator(v, info)
 
 
 class AccountReconcile(BaseModel):
@@ -68,7 +90,9 @@ class AccountReconcile(BaseModel):
 class AccountResponse(BaseModel):
     id: int
     name: str
+    type: AccountType
     currency_code: str
+    credit_limit: Decimal
     user_id: int
     created_at: datetime
     updated_at: datetime
@@ -76,7 +100,7 @@ class AccountResponse(BaseModel):
 
     balance: Decimal
 
-    @field_serializer("balance")
+    @field_serializer("balance", "credit_limit")
     def serialize_money(self, value: Decimal) -> Decimal:
         return value.quantize(Decimal("0.01"))
 

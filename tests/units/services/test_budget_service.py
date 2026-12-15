@@ -19,6 +19,7 @@ from app.repositories import (
 )
 from app.schemas import BudgetCreate, BudgetFilters, BudgetResponse, BudgetUpdate
 from app.services import BudgetService, validators
+from app.services.budget_service import BUDGET_ALREADY_EXISTS_MESSAGE
 from tests.units.services.helpers import as_persisted, assert_model_fields, make_budget
 
 
@@ -86,6 +87,7 @@ class TestCreateBudget:
             category_id=existing_budget.category_id,
             start_date=existing_budget.start_date,
             end_date=existing_budget.end_date,
+            include_subcategories=False,
         )
 
     async def test_create_budget_success(
@@ -125,6 +127,7 @@ class TestCreateBudget:
             category_id=data.category_id,
             start_date=data.start_date,
             end_date=data.end_date,
+            include_subcategories=data.include_subcategories,
             user_id=user_id,
         )
 
@@ -147,6 +150,7 @@ class TestCreateBudget:
             data.currency_code,
             data.start_date,
             data.end_date,
+            include_subcategories=data.include_subcategories,
         )
 
         budget_repo_mock.add.assert_called_once()
@@ -242,6 +246,7 @@ class TestUpdateBudget:
             category_id=existing_budget.category_id,
             start_date=existing_budget.start_date,
             end_date=existing_budget.end_date,
+            include_subcategories=False,
         )
 
     async def test_update_budget_success(
@@ -284,6 +289,7 @@ class TestUpdateBudget:
             category_id=data.category_id,
             start_date=data.start_date,
             end_date=data.end_date,
+            include_subcategories=data.include_subcategories,
             user_id=user_id,
         )
 
@@ -313,6 +319,7 @@ class TestUpdateBudget:
             data.currency_code,
             data.start_date,
             data.end_date,
+            include_subcategories=data.include_subcategories,
         )
 
         budget_repo_mock.update.assert_called_once()
@@ -369,7 +376,7 @@ class TestUpdateBudget:
 
         with pytest.raises(
             ValueExistsException,
-            match="Budget for this category, currency and period already exists",
+            match=BUDGET_ALREADY_EXISTS_MESSAGE,
         ):
             await budget_service.update_budget(existing_budget.id, data, user_id)
 
