@@ -2,7 +2,7 @@ from decimal import Decimal
 
 import structlog
 
-from app.core import UnitOfWork, today
+from app.core import MAX_AMOUNT, UnitOfWork, today
 from app.core.error_codes import ErrorCode, FieldErrorCode
 from app.core.exceptions import (
     FieldError,
@@ -22,7 +22,6 @@ from app.schemas import (
     InitialBalanceKind,
     Page,
 )
-from app.schemas.validators import MAX_AMOUNT
 from app.services import validators
 
 logger = structlog.get_logger()
@@ -49,8 +48,14 @@ class AccountService:
         if await self.account_repository.get_by_user_and_name(user_id, data.name):
             raise ValueExistsException("Account with this name exists", loc=("name",))
 
-        await validators.validate_currency(
+        currency = await validators.validate_currency(
             self.currency_repository, data.currency_code, loc=("currency_code",)
+        )
+        validators.validate_decimal_places(
+            [
+                (data.initial_balance, currency, ("initial_balance",)),
+                (data.credit_limit, currency, ("credit_limit",)),
+            ]
         )
 
         new_account = Account(
@@ -143,6 +148,16 @@ class AccountService:
         if duplicate and duplicate.id != account_id:
             raise ValueExistsException("Account with this name exists", loc=("name",))
 
+        account_currency = await validators.validate_currency(
+            self.currency_repository,
+            existing_account.currency_code,
+            allow_inactive=True,
+            loc=None,
+        )
+        validators.validate_decimal_places(
+            [(data.credit_limit, account_currency, ("credit_limit",))]
+        )
+
         existing_account.name = data.name
         existing_account.type = data.type
         existing_account.credit_limit = data.credit_limit
@@ -168,6 +183,16 @@ class AccountService:
             user_id,
             account_id,
             loc=None,
+        )
+
+        account_currency = await validators.validate_currency(
+            self.currency_repository,
+            existing_account.currency_code,
+            allow_inactive=True,
+            loc=None,
+        )
+        validators.validate_decimal_places(
+            [(data.actual_balance, account_currency, ("actual_balance",))]
         )
 
         current_balance = await self.transaction_repository.get_balance(account_id)

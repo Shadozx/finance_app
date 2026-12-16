@@ -115,9 +115,10 @@ class BudgetService:
             loc=("category_id",),
             expected_type=TransactionType.EXPENSE,
         )
-        await validators.validate_currency(
+        currency = await validators.validate_currency(
             self.currency_repository, data.currency_code, loc=("currency_code",)
         )
+        validators.validate_decimal_places([(data.amount, currency, ("amount",))])
 
         new_budget = Budget(
             name=data.name,
@@ -171,12 +172,13 @@ class BudgetService:
             expected_type=TransactionType.EXPENSE if category_changed else None,
         )
 
-        await validators.validate_currency(
+        currency = await validators.validate_currency(
             self.currency_repository,
             data.currency_code,
             allow_inactive=not currency_changed,
             loc=("currency_code",),
         )
+        validators.validate_decimal_places([(data.amount, currency, ("amount",))])
 
         existing_budget.name = data.name
         existing_budget.amount = data.amount

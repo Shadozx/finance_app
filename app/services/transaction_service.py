@@ -3,7 +3,7 @@ import structlog
 from app.core import UnitOfWork
 from app.core.error_codes import ErrorCode
 from app.core.exceptions import NotAllowedActionException
-from app.models import Transaction, TransactionKind, TransactionSplit
+from app.models import Account, Currency, Transaction, TransactionKind, TransactionSplit
 from app.repositories import (
     AccountRepository,
     CategoryRepository,
@@ -59,7 +59,7 @@ class TransactionService:
                 self.category_repository, user_id, data.splits, expected_type=data.type
             )
 
-        await validators.validate_currency(
+        currency = await validators.validate_currency(
             self.currency_repository, data.currency_code, loc=("currency_code",)
         )
 
@@ -70,6 +70,8 @@ class TransactionService:
         settled_amount = validators.resolve_settled_amount(
             account, data.currency_code, data.amount, data.settled_amount
         )
+
+        account_currency = await self._validate_decimal_places(data, currency, account)
 
         new_transaction = Transaction(
             type=data.type,
@@ -90,7 +92,9 @@ class TransactionService:
         splits: list[TransactionSplit] = []
 
         if data.splits is not None:
-            settled_amounts = validators.resolve_splits(data.amount, settled_amount, data.splits)
+            settled_amounts = validators.resolve_splits(
+                data.amount, settled_amount, data.splits, settled_currency=account_currency
+            )
 
             splits = [
                 TransactionSplit(
@@ -235,7 +239,7 @@ class TransactionService:
                 type_exempt_ids=old_category_ids if not type_changed else frozenset(),
             )
 
-        await validators.validate_currency(
+        currency = await validators.validate_currency(
             self.currency_repository,
             data.currency_code,
             allow_inactive=not currency_changed,
@@ -253,6 +257,8 @@ class TransactionService:
         settled_amount = validators.resolve_settled_amount(
             account, data.currency_code, data.amount, data.settled_amount
         )
+
+        account_currency = await self._validate_decimal_places(data, currency, account)
 
         existing_transaction.category_id = data.category_id
         existing_transaction.currency_code = data.currency_code
@@ -272,7 +278,9 @@ class TransactionService:
             await self.transaction_split_repository.delete_by_transaction(transaction_id)
 
         if data.splits is not None:
-            settled_amounts = validators.resolve_splits(data.amount, settled_amount, data.splits)
+            settled_amounts = validators.resolve_splits(
+                data.amount, settled_amount, data.splits, settled_currency=account_currency
+            )
 
             splits = [
                 TransactionSplit(
@@ -341,6 +349,36 @@ class TransactionService:
         response.has_splits = has_splits
 
         return response
+
+    async def _validate_decimal_places(
+        self, data: TransactionCreate, currency: Currency, account: Account
+    ) -> Currency:
+        """Check every amount of the request against its own currency in one go.
+
+        Runs after resolve_settled_amount: a settled amount that is still given here
+        is in the account currency, which differs from the transaction currency.
+        Same currency: the settled amount is the amount itself, checked once as amount.
+
+        Returns:
+            Account currency, the step the settled parts of the splits are rounded to
+        """
+        # The account currency comes from stored data, not the body: no active check, no loc
+        account_currency = (
+            currency
+            if account.currency_code == currency.code
+            else await validators.validate_currency(
+                self.currency_repository, account.currency_code, allow_inactive=True, loc=None
+            )
+        )
+
+        amounts = validators.amounts_with_splits(data.amount, data.splits, currency)
+
+        if data.settled_amount is not None:
+            amounts.append((data.settled_amount, account_currency, ("settled_amount",)))
+
+        validators.validate_decimal_places(amounts)
+
+        return account_currency
 
     def _to_response(
         self,

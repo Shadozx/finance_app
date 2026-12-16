@@ -4,7 +4,7 @@ from decimal import Decimal
 import pytest
 from structlog.testing import capture_logs
 
-from app.core.error_codes import ErrorCode
+from app.core.error_codes import ErrorCode, FieldErrorCode
 from app.core.exceptions import (
     FieldError,
     NotAllowedActionException,
@@ -35,6 +35,7 @@ from app.services.validators import (
     validate_budget,
     validate_category,
     validate_currency,
+    validate_decimal_places,
     validate_split_categories,
     validate_template,
     validate_transaction,
@@ -668,6 +669,132 @@ class TestValidateCurrency:
         currency_repo_mock.get_by_code.assert_called_once_with(existing_currency.code)
 
 
+class TestValidateDecimalPlaces:
+    @pytest.mark.parametrize(
+        "amount",
+        [
+            pytest.param(Decimal("0.5"), id="positive"),
+            pytest.param(Decimal("-0.5"), id="negative"),
+        ],
+    )
+    def test_validate_decimal_places_fraction_in_whole_currency_raises_validation_error(
+        self, yen_currency: Currency, amount: Decimal
+    ):
+        """
+        GIVEN: A currency without a fractional part and an amount with one
+        WHEN: validate_decimal_places called
+        THEN: ValidationException raised for that amount's field
+        """
+        loc = ("amount",)
+
+        with pytest.raises(ValidationException, match="Request validation failed") as exc_info:
+            validate_decimal_places([(amount, yen_currency, loc)])
+
+        assert [(error.loc, error.code) for error in exc_info.value.errors] == [
+            (loc, FieldErrorCode.DECIMAL_MAX_PLACES)
+        ]
+
+    @pytest.mark.parametrize(
+        "amount",
+        [
+            pytest.param(Decimal("5"), id="positive"),
+            pytest.param(Decimal("-5"), id="negative"),
+            pytest.param(Decimal("5.00"), id="zero_fraction"),
+        ],
+    )
+    def test_validate_decimal_places_whole_amount_in_whole_currency_success(
+        self, yen_currency: Currency, amount: Decimal
+    ):
+        """
+        GIVEN: A currency without a fractional part and a whole amount
+        WHEN: validate_decimal_places called
+        THEN: Nothing raised
+        """
+        validate_decimal_places([(amount, yen_currency, ("amount",))])
+
+    def test_validate_decimal_places_cents_in_two_place_currency_success(
+        self, existing_currency: Currency
+    ):
+        """
+        GIVEN: A currency with two decimal places and an amount of a few cents
+        WHEN: validate_decimal_places called
+        THEN: Nothing raised
+        """
+        validate_decimal_places([(Decimal("0.05"), existing_currency, ("amount",))])
+
+    def test_validate_decimal_places_two_fractions_raises_one_error_per_amount(
+        self, yen_currency: Currency
+    ):
+        """
+        GIVEN: Two amounts with a fractional part and a whole one between them
+        WHEN: validate_decimal_places called
+        THEN: One ValidationException lists both fractional amounts, in input order
+        """
+        first_loc = ("splits", 0, "amount")
+        whole_loc = ("splits", 1, "amount")
+        last_loc = ("splits", 2, "amount")
+
+        with pytest.raises(ValidationException, match="Request validation failed") as exc_info:
+            validate_decimal_places(
+                [
+                    (Decimal("100.50"), yen_currency, first_loc),
+                    (Decimal("200"), yen_currency, whole_loc),
+                    (Decimal("299.50"), yen_currency, last_loc),
+                ]
+            )
+
+        assert [(error.loc, error.code) for error in exc_info.value.errors] == [
+            (first_loc, FieldErrorCode.DECIMAL_MAX_PLACES),
+            (last_loc, FieldErrorCode.DECIMAL_MAX_PLACES),
+        ]
+
+    def test_validate_decimal_places_two_currencies_raises_one_error_per_currency(
+        self, existing_currency: Currency, yen_currency: Currency
+    ):
+        """
+        GIVEN: One request with a fractional amount in each of two currencies
+        WHEN: validate_decimal_places called once with both
+        THEN: One ValidationException lists both, each measured by and naming its own currency
+        """
+        amount_loc = ("amount",)
+        settled_loc = ("settled_amount",)
+
+        with pytest.raises(ValidationException, match="Request validation failed") as exc_info:
+            validate_decimal_places(
+                [
+                    (Decimal("0.005"), existing_currency, amount_loc),
+                    (Decimal("0.5"), yen_currency, settled_loc),
+                ]
+            )
+
+        assert [(error.loc, error.detail) for error in exc_info.value.errors] == [
+            (
+                amount_loc,
+                f"{existing_currency.code} amounts cannot have more than "
+                f"{existing_currency.decimal_places} decimal places",
+            ),
+            (settled_loc, f"{yen_currency.code} amounts must be whole"),
+        ]
+
+    def test_validate_decimal_places_same_fraction_raises_error_only_for_whole_currency(
+        self, existing_currency: Currency, yen_currency: Currency
+    ):
+        """
+        GIVEN: The same fractional amount in a two-place currency and in one without a fraction
+        WHEN: validate_decimal_places called once with both
+        THEN: Only the amount in the currency without a fraction is reported
+        """
+        amount = Decimal("0.5")
+        yen_loc = ("to_amount",)
+
+        with pytest.raises(ValidationException, match="Request validation failed") as exc_info:
+            validate_decimal_places(
+                [(amount, existing_currency, ("from_amount",)), (amount, yen_currency, yen_loc)]
+            )
+
+        assert [error.loc for error in exc_info.value.errors] == [yen_loc]
+
+
 class TestValidateTransaction:
     async def test_validate_transaction_success(
         self, transaction_repo_mock: TransactionRepository, existing_transaction: Transaction
@@ -965,7 +1092,7 @@ class TestResolveSettledAmount:
 
 
 class TestResolveSplits:
-    def test_resolve_splits_same_currency(self):
+    def test_resolve_splits_same_currency(self, existing_currency: Currency):
         """
         GIVEN: Transaction and account share a currency, so settled equals amount
         WHEN: resolve_splits called
@@ -976,11 +1103,13 @@ class TestResolveSplits:
             TransactionSplitCreate(category_id=12, amount=Decimal("200.00")),
         ]
 
-        result = resolve_splits(Decimal("1000.00"), Decimal("1000.00"), splits)
+        result = resolve_splits(
+            Decimal("1000.00"), Decimal("1000.00"), splits, settled_currency=existing_currency
+        )
 
         assert result == [Decimal("800.00"), Decimal("200.00")]
 
-    def test_resolve_splits_different_currency(self):
+    def test_resolve_splits_different_currency(self, existing_currency: Currency):
         """
         GIVEN: 24.00 spent abroad, charged as 1000.00, split 15 / 9
         WHEN: resolve_splits called
@@ -991,11 +1120,13 @@ class TestResolveSplits:
             TransactionSplitCreate(category_id=12, amount=Decimal("9.00")),
         ]
 
-        result = resolve_splits(Decimal("24.00"), Decimal("1000.00"), splits)
+        result = resolve_splits(
+            Decimal("24.00"), Decimal("1000.00"), splits, settled_currency=existing_currency
+        )
 
         assert result == [Decimal("625.00"), Decimal("375.00")]
 
-    def test_resolve_splits_uneven_division_last_takes_remainder(self):
+    def test_resolve_splits_uneven_division_last_takes_remainder(self, existing_currency: Currency):
         """
         GIVEN: 24.00 spent abroad, charged as 1000.00, split 2 / 20 / 2
         WHEN: resolve_splits called
@@ -1007,12 +1138,14 @@ class TestResolveSplits:
             TransactionSplitCreate(category_id=15, amount=Decimal("2.00")),
         ]
 
-        result = resolve_splits(Decimal("24.00"), Decimal("1000.00"), splits)
+        result = resolve_splits(
+            Decimal("24.00"), Decimal("1000.00"), splits, settled_currency=existing_currency
+        )
 
         assert result == [Decimal("83.33"), Decimal("833.33"), Decimal("83.34")]
         assert result[0] != result[2]
 
-    def test_resolve_splits_sum_matches_settled_amount(self):
+    def test_resolve_splits_sum_matches_settled_amount(self, existing_currency: Currency):
         """
         GIVEN: An amount that does not divide evenly across seven splits
         WHEN: resolve_splits called
@@ -1020,11 +1153,13 @@ class TestResolveSplits:
         """
         splits = [TransactionSplitCreate(category_id=i, amount=Decimal("1.00")) for i in range(7)]
 
-        result = resolve_splits(Decimal("7.00"), Decimal("100.00"), splits)
+        result = resolve_splits(
+            Decimal("7.00"), Decimal("100.00"), splits, settled_currency=existing_currency
+        )
 
         assert sum(result) == Decimal("100.00")
 
-    def test_resolve_splits_three_equal_parts(self):
+    def test_resolve_splits_three_equal_parts(self, existing_currency: Currency):
         """
         GIVEN: 10.00 split into three equal parts, settled in the same currency
         WHEN: resolve_splits called
@@ -1036,6 +1171,28 @@ class TestResolveSplits:
             TransactionSplitCreate(category_id=15, amount=Decimal("1.00")),
         ]
 
-        result = resolve_splits(Decimal("3.00"), Decimal("10.00"), splits)
+        result = resolve_splits(
+            Decimal("3.00"), Decimal("10.00"), splits, settled_currency=existing_currency
+        )
 
         assert result == [Decimal("3.33"), Decimal("3.33"), Decimal("3.34")]
+
+    def test_resolve_splits_whole_currency_returns_whole_parts(self, yen_currency: Currency):
+        """
+        GIVEN: 10.00 spent abroad, charged as 1000 yen, split into three equal parts
+        WHEN: resolve_splits called for an account in yen
+        THEN: Every part is whole and the parts add up to the settled amount
+        """
+        settled_amount = Decimal("1000")
+        splits = [
+            TransactionSplitCreate(category_id=7, amount=Decimal("3.33")),
+            TransactionSplitCreate(category_id=12, amount=Decimal("3.33")),
+            TransactionSplitCreate(category_id=15, amount=Decimal("3.34")),
+        ]
+
+        result = resolve_splits(
+            Decimal("10.00"), settled_amount, splits, settled_currency=yen_currency
+        )
+
+        assert result == [Decimal("333"), Decimal("333"), Decimal("334")]
+        assert sum(result) == settled_amount

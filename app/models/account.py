@@ -8,13 +8,12 @@ from sqlalchemy import (
     Enum,
     ForeignKey,
     Index,
-    Numeric,
     String,
     UniqueConstraint,
 )
 from sqlalchemy.orm import Mapped, mapped_column, relationship, validates
 
-from app.core import Base
+from app.core import AMOUNT_TYPE, Base
 from app.models.enums import AccountType
 from app.models.mixins import TimestampMixin
 
@@ -33,7 +32,7 @@ class Account(Base, TimestampMixin):
 
     currency_code: Mapped[str] = mapped_column(ForeignKey("currencies.code"))
 
-    credit_limit: Mapped[Decimal] = mapped_column(Numeric(15, 2), default=Decimal("0"))
+    credit_limit: Mapped[Decimal] = mapped_column(AMOUNT_TYPE, default=Decimal("0"))
 
     user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"))
 

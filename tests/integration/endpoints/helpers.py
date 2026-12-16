@@ -53,6 +53,31 @@ UNDER_MIN_BALANCE_VALUE = str(-MAX_AMOUNT - CENT)
 # The credit limit of an account that has none, as the API serializes it
 NO_CREDIT_LIMIT = "0.00"
 
+# Amounts in a currency without a fractional part (yen_currency). The whole one keeps the
+# storage scale on purpose: ".00" is still a whole amount, and the response echoes it unchanged.
+WHOLE_YEN = "1500.00"
+FRACTIONAL_YEN = "1500.50"
+NEGATIVE_WHOLE_YEN = "-1500.00"
+NEGATIVE_FRACTIONAL_YEN = "-1500.50"
+# WHOLE_YEN as a client would naturally send it, without the decimal point: the response
+# still returns it at the storage scale, as WHOLE_YEN
+UNSCALED_WHOLE_YEN = "1500"
+# Two parts of UNSCALED_WHOLE_YEN sent without the decimal point, and how the response returns them
+UNSCALED_WHOLE_YEN_PARTS = ("1000", "500")
+WHOLE_YEN_PARTS = ["1000.00", "500.00"]
+# Two fractional parts of WHOLE_YEN, so the splits still add up to the amount
+FRACTIONAL_YEN_PARTS = ("1000.50", "499.50")
+# Amounts in a second currency without a fractional part (won_currency): what a yen
+# transaction settles at on a won account
+WHOLE_WON = "20000.00"
+FRACTIONAL_WON = "20000.50"
+# A dollar transaction in three equal parts settled on a yen account: the settled parts
+# round to whole yen. Rounded to cents instead, they would be 333.33, 333.33 and 333.34
+SPLIT_DOLLARS = "30.00"
+SPLIT_DOLLAR_PARTS = ("10.00", "10.00", "10.00")
+SPLIT_SETTLED_YEN = "1000.00"
+SPLIT_SETTLED_YEN_PARTS = ["333.00", "333.00", "334.00"]
+
 # Passes every strength rule, so only the length can reject it
 OVER_MAX_PASSWORD = ("a1" * MAX_PASSWORD_LENGTH)[: MAX_PASSWORD_LENGTH + 1]
 # Long enough for the schema; the control character is what a new password may not hold

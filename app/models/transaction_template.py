@@ -5,13 +5,12 @@ from sqlalchemy import (
     Enum,
     ForeignKey,
     Index,
-    Numeric,
     String,
     UniqueConstraint,
 )
 from sqlalchemy.orm import Mapped, mapped_column, validates
 
-from app.core import Base
+from app.core import AMOUNT_TYPE, Base
 from app.models import TransactionType
 from app.models.mixins import TimestampMixin
 
@@ -23,7 +22,7 @@ class TransactionTemplate(Base, TimestampMixin):
 
     type: Mapped[TransactionType] = mapped_column(Enum(TransactionType))
 
-    amount: Mapped[Decimal] = mapped_column(Numeric(15, 2))
+    amount: Mapped[Decimal] = mapped_column(AMOUNT_TYPE)
 
     name: Mapped[str] = mapped_column(String(100))
 

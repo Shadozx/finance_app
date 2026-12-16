@@ -29,6 +29,7 @@ class CurrencyData(TypedDict):
     name: str
     symbol: str
     is_active: bool
+    decimal_places: int
 
 
 class TransactionTemplateData(TypedDict):

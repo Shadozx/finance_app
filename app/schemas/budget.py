@@ -11,6 +11,7 @@ from pydantic import (
     model_validator,
 )
 
+from app.core import AMOUNT_STEP
 from app.core.error_codes import FieldErrorCode
 from app.schemas.pagination import RecordPagination
 from app.schemas.validators import (
@@ -20,6 +21,9 @@ from app.schemas.validators import (
     validate_date_range,
     validate_end_date_against_start,
 )
+
+# Percent is not an amount: it keeps its own step whatever the amount scale is
+PERCENT_STEP = Decimal("0.01")
 
 
 class BudgetCreate(BaseModel):
@@ -96,6 +100,10 @@ class BudgetResponse(BaseModel):
 
     model_config = ConfigDict(from_attributes=True)
 
+    @field_serializer("amount")
+    def serialize_money(self, value: Decimal) -> Decimal:
+        return value.quantize(AMOUNT_STEP)
+
 
 class BudgetFilters(RecordPagination):
     currency_code: str | None = None
@@ -135,6 +143,10 @@ class BudgetStatusResponse(BaseModel):
     percent: Decimal
     is_exceeded: bool
 
-    @field_serializer("spent", "remaining", "percent")
+    @field_serializer("spent", "remaining")
     def serialize_money(self, value: Decimal) -> Decimal:
-        return value.quantize(Decimal("0.01"))
+        return value.quantize(AMOUNT_STEP)
+
+    @field_serializer("percent")
+    def serialize_percent(self, value: Decimal) -> Decimal:
+        return value.quantize(PERCENT_STEP)

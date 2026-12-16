@@ -99,7 +99,9 @@ async def category(test_session: AsyncSession, user: User):
 
 @pytest.fixture
 async def uah_currency(test_session: AsyncSession):
-    currency = Currency(code="UAH", symbol="₴", name="Ukrainian Hryvnia", is_active=True)
+    currency = Currency(
+        code="UAH", symbol="₴", name="Ukrainian Hryvnia", is_active=True, decimal_places=2
+    )
 
     test_session.add(currency)
 
@@ -112,7 +114,7 @@ async def uah_currency(test_session: AsyncSession):
 
 @pytest.fixture
 async def usd_currency(test_session):
-    currency = Currency(code="USD", symbol="$", name="US Dollar", is_active=True)
+    currency = Currency(code="USD", symbol="$", name="US Dollar", is_active=True, decimal_places=2)
 
     test_session.add(currency)
 

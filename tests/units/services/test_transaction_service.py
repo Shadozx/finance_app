@@ -579,6 +579,7 @@ class TestCreateTransaction:
             data.amount,
             data.amount,
             data.splits,
+            settled_currency=existing_currency,
         )
 
         transaction_split_repo_mock.add_all.assert_called_once()

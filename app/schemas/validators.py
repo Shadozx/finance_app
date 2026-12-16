@@ -14,6 +14,7 @@ from sessionwarden import (
     password_length,
 )
 
+from app.core import AMOUNT_SCALE, AMOUNT_STEP, MAX_AMOUNT
 from app.core.auth import MIN_PASSWORD_LENGTH
 from app.core.error_codes import FieldErrorCode
 from app.models.enums import AccountType
@@ -28,9 +29,6 @@ MAX_NAME_LENGTH = 100
 
 # Shared by transactions and templates so the two limits cannot drift apart
 MAX_SPLITS = 50
-
-# Largest value a NUMERIC(15, 2) money column can hold; keep in sync with the column precision
-MAX_AMOUNT = Decimal("9999999999999.99")
 
 
 def field_error(
@@ -139,11 +137,11 @@ def amount_validator(amount: Decimal, *, value_name: str = "Amount") -> Decimal:
             {"value_name": value_name},
         )
 
-    if amount != amount.quantize(Decimal("0.01")):
+    if amount != amount.quantize(AMOUNT_STEP):
         raise field_error(
             FieldErrorCode.DECIMAL_MAX_PLACES,
-            "{value_name} cannot have more than 2 decimal places",
-            {"value_name": value_name},
+            "{value_name} cannot have more than {decimal_places} decimal places",
+            {"value_name": value_name, "decimal_places": AMOUNT_SCALE},
         )
 
     if amount > MAX_AMOUNT:
@@ -170,9 +168,11 @@ def balance_validator(balance: Decimal) -> Decimal:
     if not balance.is_finite():
         raise field_error(FieldErrorCode.FINITE_NUMBER, "Balance must be a finite number")
 
-    if balance != balance.quantize(Decimal("0.01")):
+    if balance != balance.quantize(AMOUNT_STEP):
         raise field_error(
-            FieldErrorCode.DECIMAL_MAX_PLACES, "Balance cannot have more than 2 decimal places"
+            FieldErrorCode.DECIMAL_MAX_PLACES,
+            "Balance cannot have more than {decimal_places} decimal places",
+            {"decimal_places": AMOUNT_SCALE},
         )
 
     if balance < -MAX_AMOUNT:

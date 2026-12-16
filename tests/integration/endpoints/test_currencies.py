@@ -113,6 +113,25 @@ class TestGetCurrencies:
         assert response.status_code == status.HTTP_422_UNPROCESSABLE_CONTENT
         assert_validation_error(response, ["query", "offset"], code)
 
+    async def test_get_currencies_returns_decimal_places(
+        self,
+        client: AsyncClient,
+        active_currency: CurrencyData,
+        yen_currency: CurrencyData,
+    ):
+        response = await client.get(API_GET_CURRENCIES)
+
+        assert response.status_code == status.HTTP_200_OK
+
+        decimal_places = {
+            currency["code"]: currency["decimal_places"] for currency in response.json()["items"]
+        }
+
+        assert decimal_places == {
+            active_currency["code"]: active_currency["decimal_places"],
+            yen_currency["code"]: yen_currency["decimal_places"],
+        }
+
 
 class TestGetCurrencyByCode:
     async def test_get_currency_by_code_success(
@@ -172,3 +191,13 @@ class TestGetCurrencyByCode:
         assert body["name"] == inactive_currency["name"]
         assert body["symbol"] == inactive_currency["symbol"]
         assert body["is_active"] == inactive_currency["is_active"]
+
+    async def test_get_currency_by_code_returns_decimal_places(
+        self,
+        client: AsyncClient,
+        yen_currency: CurrencyData,
+    ):
+        response = await client.get(f"{API_GET_CURRENCIES}/{yen_currency['code']}")
+
+        assert response.status_code == status.HTTP_200_OK
+        assert response.json()["decimal_places"] == yen_currency["decimal_places"]

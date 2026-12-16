@@ -4,6 +4,7 @@ from enum import Enum
 
 from pydantic import BaseModel, ValidationInfo, field_serializer, field_validator
 
+from app.core import AMOUNT_STEP
 from app.models import AccountType
 from app.schemas.validators import (
     balance_validator,
@@ -102,7 +103,7 @@ class AccountResponse(BaseModel):
 
     @field_serializer("balance", "credit_limit")
     def serialize_money(self, value: Decimal) -> Decimal:
-        return value.quantize(Decimal("0.01"))
+        return value.quantize(AMOUNT_STEP)
 
 
 class AccountReconcileResponse(BaseModel):
@@ -112,4 +113,4 @@ class AccountReconcileResponse(BaseModel):
 
     @field_serializer("difference")
     def serialize_money(self, value: Decimal) -> Decimal:
-        return value.quantize(Decimal("0.01"))
+        return value.quantize(AMOUNT_STEP)

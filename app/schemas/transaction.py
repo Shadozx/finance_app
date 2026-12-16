@@ -6,9 +6,18 @@ from decimal import Decimal
 from typing import Any, Literal
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field, ValidationInfo, field_validator, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    ValidationInfo,
+    field_serializer,
+    field_validator,
+    model_validator,
+)
 from pydantic_core import to_jsonable_python
 
+from app.core import AMOUNT_STEP
 from app.core.error_codes import FieldErrorCode
 from app.models.enums import TransactionKind, TransactionType
 from app.schemas.pagination import RecordLimit, decode_cursor, encode_cursor
@@ -42,6 +51,10 @@ class TransactionSplitResponse(BaseModel):
     amount: Decimal
     settled_amount: Decimal
     description: str | None
+
+    @field_serializer("amount", "settled_amount")
+    def serialize_money(self, value: Decimal) -> Decimal:
+        return value.quantize(AMOUNT_STEP)
 
 
 class TransactionCreate(BaseModel):
@@ -160,6 +173,10 @@ class TransactionListItem(BaseModel):
     has_splits: bool = False
 
     model_config = ConfigDict(from_attributes=True)
+
+    @field_serializer("amount", "settled_amount")
+    def serialize_money(self, value: Decimal) -> Decimal:
+        return value.quantize(AMOUNT_STEP)
 
 
 class TransactionResponse(TransactionListItem):

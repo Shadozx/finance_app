@@ -8,8 +8,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.error_codes import ErrorCode, FieldErrorCode
 from app.models import Currency
 from tests.integration.endpoints.helpers import (
+    FRACTIONAL_YEN,
     MAX_AMOUNT_VALUE,
     OVER_MAX_AMOUNT_VALUE,
+    WHOLE_YEN,
     account_payload,
     assert_field_error,
     assert_validation_error,
@@ -42,6 +44,20 @@ async def same_currency_account(
     return await create_account(
         client,
         account_payload(name="Savings", currency_code=active_currency["code"]),
+        authenticated_user["headers"],
+    )
+
+
+@pytest.fixture
+async def second_yen_account(
+    client: AsyncClient,
+    authenticated_user: AuthenticatedUser,
+    yen_currency: CurrencyData,
+) -> AccountData:
+    """Second yen account — both sides of a transfer in a currency without a fractional part."""
+    return await create_account(
+        client,
+        account_payload(name="Yen savings", currency_code=yen_currency["code"]),
         authenticated_user["headers"],
     )
 
@@ -514,6 +530,72 @@ class TestCreateTransfer:
         assert response.status_code == status.HTTP_401_UNAUTHORIZED
         assert "detail" in response.json()
 
+    async def test_create_transfer_fractional_amount_in_whole_currency_rejected(
+        self,
+        client: AsyncClient,
+        authenticated_user: AuthenticatedUser,
+        yen_account: AccountData,
+        created_account: AccountData,
+    ):
+        payload = transfer_payload(
+            from_account_id=yen_account["id"],
+            to_account_id=created_account["id"],
+            from_amount=FRACTIONAL_YEN,
+        )
+
+        response = await client.post(
+            API_TRANSFERS, json=payload, headers=authenticated_user["headers"]
+        )
+
+        assert response.status_code == status.HTTP_422_UNPROCESSABLE_CONTENT
+        assert_validation_error(
+            response, ["body", "from_amount"], FieldErrorCode.DECIMAL_MAX_PLACES
+        )
+
+    async def test_create_transfer_whole_amount_in_whole_currency_allowed(
+        self,
+        client: AsyncClient,
+        authenticated_user: AuthenticatedUser,
+        yen_account: AccountData,
+        created_account: AccountData,
+    ):
+        payload = transfer_payload(
+            from_account_id=yen_account["id"],
+            to_account_id=created_account["id"],
+            from_amount=WHOLE_YEN,
+        )
+
+        response = await client.post(
+            API_TRANSFERS, json=payload, headers=authenticated_user["headers"]
+        )
+
+        assert response.status_code == status.HTTP_201_CREATED
+        assert response.json()["from_amount"] == WHOLE_YEN
+
+    async def test_create_transfer_fractional_amounts_on_both_sides_rejected(
+        self,
+        client: AsyncClient,
+        authenticated_user: AuthenticatedUser,
+        yen_account: AccountData,
+        second_yen_account: AccountData,
+    ):
+        payload = transfer_payload(
+            from_account_id=yen_account["id"],
+            to_account_id=second_yen_account["id"],
+            from_amount=FRACTIONAL_YEN,
+            to_amount=FRACTIONAL_YEN,
+        )
+
+        response = await client.post(
+            API_TRANSFERS, json=payload, headers=authenticated_user["headers"]
+        )
+
+        assert response.status_code == status.HTTP_422_UNPROCESSABLE_CONTENT
+        assert [(error["loc"], error["code"]) for error in response.json()["errors"]] == [
+            (["body", "from_amount"], FieldErrorCode.DECIMAL_MAX_PLACES),
+            (["body", "to_amount"], FieldErrorCode.DECIMAL_MAX_PLACES),
+        ]
+
 
 class TestGetTransfer:
     async def test_get_transfer_success(
@@ -821,6 +903,79 @@ class TestUpdateTransfer:
 
         assert response.status_code == status.HTTP_401_UNAUTHORIZED
         assert "detail" in response.json()
+
+    async def test_update_transfer_fractional_amount_in_whole_currency_rejected(
+        self,
+        client: AsyncClient,
+        authenticated_user: AuthenticatedUser,
+        created_account: AccountData,
+        yen_account: AccountData,
+        created_transfer: TransferData,
+    ):
+        payload = transfer_payload(
+            from_account_id=created_account["id"],
+            to_account_id=yen_account["id"],
+            to_amount=FRACTIONAL_YEN,
+        )
+
+        response = await client.put(
+            f"{API_TRANSFERS}/{created_transfer['transfer_group_id']}",
+            json=payload,
+            headers=authenticated_user["headers"],
+        )
+
+        assert response.status_code == status.HTTP_422_UNPROCESSABLE_CONTENT
+        assert_validation_error(response, ["body", "to_amount"], FieldErrorCode.DECIMAL_MAX_PLACES)
+
+    async def test_update_transfer_whole_amount_in_whole_currency_allowed(
+        self,
+        client: AsyncClient,
+        authenticated_user: AuthenticatedUser,
+        created_account: AccountData,
+        yen_account: AccountData,
+        created_transfer: TransferData,
+    ):
+        payload = transfer_payload(
+            from_account_id=created_account["id"],
+            to_account_id=yen_account["id"],
+            to_amount=WHOLE_YEN,
+        )
+
+        response = await client.put(
+            f"{API_TRANSFERS}/{created_transfer['transfer_group_id']}",
+            json=payload,
+            headers=authenticated_user["headers"],
+        )
+
+        assert response.status_code == status.HTTP_200_OK
+        assert response.json()["to_amount"] == WHOLE_YEN
+
+    async def test_update_transfer_fractional_amounts_on_both_sides_rejected(
+        self,
+        client: AsyncClient,
+        authenticated_user: AuthenticatedUser,
+        yen_account: AccountData,
+        second_yen_account: AccountData,
+        created_transfer: TransferData,
+    ):
+        payload = transfer_payload(
+            from_account_id=yen_account["id"],
+            to_account_id=second_yen_account["id"],
+            from_amount=FRACTIONAL_YEN,
+            to_amount=FRACTIONAL_YEN,
+        )
+
+        response = await client.put(
+            f"{API_TRANSFERS}/{created_transfer['transfer_group_id']}",
+            json=payload,
+            headers=authenticated_user["headers"],
+        )
+
+        assert response.status_code == status.HTTP_422_UNPROCESSABLE_CONTENT
+        assert [(error["loc"], error["code"]) for error in response.json()["errors"]] == [
+            (["body", "from_amount"], FieldErrorCode.DECIMAL_MAX_PLACES),
+            (["body", "to_amount"], FieldErrorCode.DECIMAL_MAX_PLACES),
+        ]
 
 
 class TestDeleteTransfer:

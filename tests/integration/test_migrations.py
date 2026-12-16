@@ -14,7 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
 from testcontainers.postgres import PostgresContainer
 
 from alembic import command
-from app.core import Base
+from app.core import AMOUNT_SCALE, Base
 from app.models import AccountType, CategoryType, TransactionKind, TransactionType
 from tests.auth_defaults import INITIAL_PASSWORD_VERSION, INITIAL_REFRESH_GENERATION
 
@@ -40,6 +40,7 @@ USERNAME_CASE_REVISION = "3a435a909cd2"
 CATEGORY_PARENT_REVISION = "744cae7a880f"
 BUDGET_SUBCATEGORIES_REVISION = "2714efbb43ab"
 ACCOUNT_TYPE_REVISION = "5daa694d6411"
+CURRENCY_DECIMAL_PLACES_REVISION = "d3c5f5976f2b"
 
 USERNAME = "TestUser"
 USERNAME_OTHER_CASE = USERNAME.lower()
@@ -59,6 +60,10 @@ CASH_CREDIT_LIMIT_CONSTRAINT = "check_account_cash_credit_limit_zero"
 CREDIT_LIMIT = Decimal("5000.00")
 NO_CREDIT_LIMIT = Decimal("0")
 NEGATIVE_CREDIT_LIMIT = Decimal("-0.01")
+SEEDED_CURRENCY_COUNT = 5
+DECIMAL_PLACES_CONSTRAINT = "check_currency_decimal_places_range"
+SEEDED_DECIMAL_PLACES = 2
+NEW_CURRENCY_CODE = "JPY"
 
 # Every user_sessions column that exists before the refresh generation is added
 USER_SESSION_COLUMNS_BEFORE_REFRESH_GENERATION = (
@@ -1323,3 +1328,63 @@ class TestDataMigrations:
         assert row.account_types == 0
         assert not await constraint_exists(migrations_engine, CREDIT_LIMIT_CONSTRAINT)
         assert not await constraint_exists(migrations_engine, CASH_CREDIT_LIMIT_CONSTRAINT)
+
+    async def test_currency_decimal_places_upgrade_sets_two_for_seeded_currencies(
+        self,
+        migrations_engine: AsyncEngine,
+        alembic_config: Config,
+    ):
+        await upgrade(migrations_engine, alembic_config, CURRENCY_DECIMAL_PLACES_REVISION)
+
+        row = await fetch_row(
+            migrations_engine,
+            "SELECT count(*) AS currencies,"
+            f" count(*) FILTER (WHERE decimal_places = {SEEDED_DECIMAL_PLACES}) AS seeded_places"
+            " FROM currencies",
+        )
+        assert row.currencies == SEEDED_CURRENCY_COUNT
+        assert row.seeded_places == SEEDED_CURRENCY_COUNT
+
+    @pytest.mark.parametrize(
+        "decimal_places",
+        [
+            pytest.param(AMOUNT_SCALE + 1, id="over_storage_scale"),
+            pytest.param(-1, id="negative"),
+        ],
+    )
+    async def test_currency_decimal_places_upgrade_check_raises_integrity_error(
+        self,
+        migrations_engine: AsyncEngine,
+        alembic_config: Config,
+        decimal_places: int,
+    ):
+        await upgrade(migrations_engine, alembic_config, CURRENCY_DECIMAL_PLACES_REVISION)
+
+        with pytest.raises(IntegrityError, match=DECIMAL_PLACES_CONSTRAINT):
+            await insert(
+                migrations_engine,
+                "INSERT INTO currencies (code, symbol, name, is_active, decimal_places)"
+                " VALUES (:code, :code, :code, true, :decimal_places)",
+                code=NEW_CURRENCY_CODE,
+                decimal_places=decimal_places,
+            )
+
+    async def test_currency_decimal_places_downgrade_removes_column_and_keeps_currencies(
+        self,
+        migrations_engine: AsyncEngine,
+        alembic_config: Config,
+    ):
+        await upgrade(migrations_engine, alembic_config, CURRENCY_DECIMAL_PLACES_REVISION)
+
+        await downgrade(migrations_engine, alembic_config, before(CURRENCY_DECIMAL_PLACES_REVISION))
+
+        row = await fetch_row(
+            migrations_engine,
+            "SELECT (SELECT count(*) FROM currencies) AS currencies,"
+            " (SELECT count(*) FROM information_schema.columns"
+            "  WHERE table_name = 'currencies' AND column_name = 'decimal_places')"
+            " AS decimal_places_columns",
+        )
+        assert row.currencies == SEEDED_CURRENCY_COUNT
+        assert row.decimal_places_columns == 0
+        assert not await constraint_exists(migrations_engine, DECIMAL_PLACES_CONSTRAINT)
