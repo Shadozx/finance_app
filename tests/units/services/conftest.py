@@ -243,7 +243,7 @@ def existing_category(
 
 @pytest.fixture
 def existing_currency():
-    return Currency(code="UAH", name="Ukrainian Hryvnia", is_active=True, decimal_places=2)
+    return Currency(code="UAH", name="Hryvnia", is_active=True, decimal_places=2)
 
 
 @pytest.fixture

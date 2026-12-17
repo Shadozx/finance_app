@@ -14,7 +14,7 @@ class TestGetActiveCurrencies:
         currency_repo_mock: CurrencyRepository,
     ):
         active_currencies = [
-            Currency(code="UAH", name="Ukrainian Hryvnia", is_active=True, decimal_places=2),
+            Currency(code="UAH", name="Hryvnia", is_active=True, decimal_places=2),
             Currency(code="USD", name="US Dollar", is_active=True, decimal_places=2),
             Currency(code="EUR", name="Euro", is_active=True, decimal_places=2),
         ]

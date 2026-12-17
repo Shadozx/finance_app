@@ -8,7 +8,7 @@ from pathlib import Path
 import pytest
 from alembic.config import Config
 from sessionwarden import SessionRevocationReason
-from sqlalchemy import Connection, inspect, make_url, text
+from sqlalchemy import Connection, Row, inspect, make_url, text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
 from testcontainers.postgres import PostgresContainer
@@ -42,6 +42,7 @@ BUDGET_SUBCATEGORIES_REVISION = "2714efbb43ab"
 ACCOUNT_TYPE_REVISION = "5daa694d6411"
 CURRENCY_DECIMAL_PLACES_REVISION = "d3c5f5976f2b"
 CURRENCY_SYMBOL_REVISION = "87ca5842ee8d"
+ISO_CURRENCIES_REVISION = "c25fec9edd28"
 
 USERNAME = "TestUser"
 USERNAME_OTHER_CASE = USERNAME.lower()
@@ -70,6 +71,22 @@ NEW_CURRENCY_DECIMAL_PLACES = 0
 SEEDED_SYMBOLS = {"EUR": "€", "GBP": "£", "PLN": "zł", "UAH": "₴", "USD": "$"}
 # The symbol column as the initial migration created it
 SYMBOL_LENGTH = 5
+# ISO 4217 currencies with 0 or 2 minor units that are not funds
+ISO_CURRENCY_COUNT = 148
+# Listed by the standard but left out: three minor units, no minor units, a fund with
+# four minor units, and funds whose two and zero minor units would otherwise qualify
+EXCLUDED_CURRENCY_CODES = ("KWD", "XAU", "CLF", "USN", "UYI")
+# Reserved by ISO 4217 for testing, so the migration never adds it
+TEST_CURRENCY_CODE = "XTS"
+# The names the seed migration gave the reference currencies
+SEEDED_NAMES = {
+    "EUR": "Euro",
+    "GBP": "British Pound",
+    "PLN": "Polish Zloty",
+    "UAH": "Ukrainian Hryvnia",
+    "USD": "US Dollar",
+}
+STANDARD_NAMES = {"GBP": "Pound Sterling", "PLN": "Zloty", "UAH": "Hryvnia"}
 
 # Every user_sessions column that exists before the refresh generation is added
 USER_SESSION_COLUMNS_BEFORE_REFRESH_GENERATION = (
@@ -165,6 +182,17 @@ async def fetch_row(engine: AsyncEngine, statement: str):
         result = await connection.execute(text(statement))
 
         return result.one()
+
+
+async def fetch_currencies(engine: AsyncEngine) -> dict[str, Row]:
+    """Currency rows with their name, activity and decimal places, keyed by code."""
+
+    async with engine.connect() as connection:
+        result = await connection.execute(
+            text("SELECT code, name, is_active, decimal_places FROM currencies")
+        )
+
+        return {row.code: row for row in result}
 
 
 @pytest.fixture
@@ -1456,3 +1484,68 @@ class TestDataMigrations:
         )
         assert row.length == SYMBOL_LENGTH
         assert row.nullable is False
+
+    async def test_iso_currencies_upgrade_adds_named_active_currencies(
+        self,
+        migrations_engine: AsyncEngine,
+        alembic_config: Config,
+    ):
+        await upgrade(migrations_engine, alembic_config, ISO_CURRENCIES_REVISION)
+
+        currencies = await fetch_currencies(migrations_engine)
+        assert len(currencies) == ISO_CURRENCY_COUNT
+        assert all(currency.name for currency in currencies.values())
+        assert all(currency.is_active for currency in currencies.values())
+
+    async def test_iso_currencies_upgrade_sets_decimal_places_from_standard(
+        self,
+        migrations_engine: AsyncEngine,
+        alembic_config: Config,
+    ):
+        await upgrade(migrations_engine, alembic_config, ISO_CURRENCIES_REVISION)
+
+        currencies = await fetch_currencies(migrations_engine)
+        assert currencies[NEW_CURRENCY_CODE].decimal_places == NEW_CURRENCY_DECIMAL_PLACES
+        assert currencies[CURRENCY_CODE].decimal_places == SEEDED_DECIMAL_PLACES
+
+    async def test_iso_currencies_upgrade_skips_other_minor_units_and_funds(
+        self,
+        migrations_engine: AsyncEngine,
+        alembic_config: Config,
+    ):
+        await upgrade(migrations_engine, alembic_config, ISO_CURRENCIES_REVISION)
+
+        currencies = await fetch_currencies(migrations_engine)
+        assert currencies.keys().isdisjoint(EXCLUDED_CURRENCY_CODES)
+
+    async def test_iso_currencies_upgrade_renames_seeded_currencies_to_standard_names(
+        self,
+        migrations_engine: AsyncEngine,
+        alembic_config: Config,
+    ):
+        await upgrade(migrations_engine, alembic_config, ISO_CURRENCIES_REVISION)
+
+        currencies = await fetch_currencies(migrations_engine)
+        assert {code: currencies[code].name for code in STANDARD_NAMES} == STANDARD_NAMES
+
+    async def test_iso_currencies_downgrade_restores_seeded_names_and_keeps_other_currencies(
+        self,
+        migrations_engine: AsyncEngine,
+        alembic_config: Config,
+    ):
+        await upgrade(migrations_engine, alembic_config, ISO_CURRENCIES_REVISION)
+        await insert(
+            migrations_engine,
+            "INSERT INTO currencies (code, name, is_active, decimal_places)"
+            " VALUES (:code, :code, true, :decimal_places)",
+            code=TEST_CURRENCY_CODE,
+            decimal_places=SEEDED_DECIMAL_PLACES,
+        )
+
+        await downgrade(migrations_engine, alembic_config, before(ISO_CURRENCIES_REVISION))
+
+        currencies = await fetch_currencies(migrations_engine)
+        assert {code: currency.name for code, currency in currencies.items()} == {
+            **SEEDED_NAMES,
+            TEST_CURRENCY_CODE: TEST_CURRENCY_CODE,
+        }

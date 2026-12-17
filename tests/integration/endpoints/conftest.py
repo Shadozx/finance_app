@@ -318,7 +318,7 @@ async def second_currency(
 ) -> CurrencyData:
     currency = Currency(
         code="UAH",
-        name="Ukrainian Hryvnia",
+        name="Hryvnia",
         is_active=True,
         decimal_places=2,
     )
