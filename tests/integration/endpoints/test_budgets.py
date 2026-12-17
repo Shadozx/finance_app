@@ -13,6 +13,7 @@ from tests.integration.endpoints.helpers import (
     FRACTIONAL_YEN,
     MAX_AMOUNT_VALUE,
     OVER_MAX_AMOUNT_VALUE,
+    OVER_MAX_ID,
     UNSCALED_WHOLE_YEN,
     WHOLE_YEN,
     archive_category,
@@ -1127,6 +1128,17 @@ class TestGetBudgetById:
             f"{API_BUDGETS}/{UNKNOWN_ID}", headers=authenticated_user["headers"]
         )
         assert response.status_code == status.HTTP_404_NOT_FOUND
+
+    async def test_get_budget_id_over_max_rejected(
+        self,
+        client: AsyncClient,
+        authenticated_user: AuthenticatedUser,
+    ):
+        response = await client.get(
+            f"{API_BUDGETS}/{OVER_MAX_ID}", headers=authenticated_user["headers"]
+        )
+        assert response.status_code == status.HTTP_422_UNPROCESSABLE_CONTENT
+        assert_validation_error(response, ["path", "budget_id"], FieldErrorCode.LESS_THAN_EQUAL)
 
     async def test_get_budget_other_user_not_found(
         self,

@@ -4,15 +4,13 @@ from enum import Enum
 from pydantic import BaseModel, ConfigDict, field_validator
 
 from app.models.enums import CategoryType
-from app.schemas.validators import name_validator
+from app.schemas.validators import RecordId, name_validator
 
 
 class CategoryCreate(BaseModel):
     name: str
     type: CategoryType
-    # An int with no upper bound, like every other id in a body: a value above int4 reaches the
-    # database (TECH-47)
-    parent_id: int | None = None
+    parent_id: RecordId | None = None
 
     @field_validator("name")
     @classmethod

@@ -12,6 +12,7 @@ from app.schemas import (
     Page,
 )
 from app.schemas.pagination import MAX_PAGE_OFFSET
+from app.schemas.validators import RecordId
 from app.services import AccountService
 
 router = APIRouter(prefix="/accounts", tags=["accounts"])
@@ -49,7 +50,7 @@ async def get_accounts(
     response_model=AccountResponse,
 )
 async def get_account(
-    account_id: int,
+    account_id: RecordId,
     account_service: AccountService = Depends(get_account_service),
     current_user: User = Depends(get_current_user),
 ):
@@ -61,7 +62,7 @@ async def get_account(
     response_model=AccountResponse,
 )
 async def update_account(
-    account_id: int,
+    account_id: RecordId,
     data: AccountUpdate,
     account_service: AccountService = Depends(get_account_service),
     current_user: User = Depends(get_current_user),
@@ -74,7 +75,7 @@ async def update_account(
     status_code=status.HTTP_204_NO_CONTENT,
 )
 async def archive_account(
-    account_id: int,
+    account_id: RecordId,
     account_service: AccountService = Depends(get_account_service),
     current_user: User = Depends(get_current_user),
 ):
@@ -86,7 +87,7 @@ async def archive_account(
     response_model=AccountResponse,
 )
 async def restore_account(
-    account_id: int,
+    account_id: RecordId,
     account_service: AccountService = Depends(get_account_service),
     current_user: User = Depends(get_current_user),
 ):
@@ -98,7 +99,7 @@ async def restore_account(
     response_model=AccountReconcileResponse,
 )
 async def reconcile_account(
-    account_id: int,
+    account_id: RecordId,
     data: AccountReconcile,
     current_user: User = Depends(get_current_user),
     account_service: AccountService = Depends(get_account_service),

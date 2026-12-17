@@ -12,6 +12,7 @@ from app.schemas.validators import MAX_NAME_LENGTH
 from app.services.category_service import CATEGORY_OWN_PARENT_MESSAGE
 from app.services.default_categories import DEFAULT_CATEGORIES
 from tests.integration.endpoints.helpers import (
+    OVER_MAX_ID,
     FirstCallGate,
     archive_category,
     assert_field_error,
@@ -446,6 +447,20 @@ class TestCreateCategory:
         )
 
         assert response.status_code == status.HTTP_422_UNPROCESSABLE_CONTENT
+
+    async def test_create_category_parent_id_over_max_rejected(
+        self,
+        client: AsyncClient,
+        authenticated_user: AuthenticatedUser,
+    ):
+        response = await client.post(
+            API_CATEGORIES,
+            json=category_payload(parent_id=OVER_MAX_ID),
+            headers=authenticated_user["headers"],
+        )
+
+        assert response.status_code == status.HTTP_422_UNPROCESSABLE_CONTENT
+        assert_validation_error(response, ["body", "parent_id"], FieldErrorCode.LESS_THAN_EQUAL)
 
     async def test_create_category_without_token(self, client: AsyncClient):
         response = await client.post(
@@ -1425,6 +1440,18 @@ class TestArchiveCategory:
         assert response.status_code == status.HTTP_404_NOT_FOUND
 
         assert "detail" in response.json()
+
+    async def test_archive_category_id_over_max_rejected(
+        self,
+        client: AsyncClient,
+        authenticated_user: AuthenticatedUser,
+    ):
+        response = await client.delete(
+            f"{API_CATEGORIES}/{OVER_MAX_ID}", headers=authenticated_user["headers"]
+        )
+
+        assert response.status_code == status.HTTP_422_UNPROCESSABLE_CONTENT
+        assert_validation_error(response, ["path", "category_id"], FieldErrorCode.LESS_THAN_EQUAL)
 
     async def test_archive_category_of_other_user_not_found(
         self,

@@ -17,6 +17,7 @@ from app.models.enums import TransactionType
 from app.schemas.validators import (
     MAX_DESCRIPTION_LENGTH,
     MAX_SPLITS,
+    RecordId,
     amount_validator,
     currency_code_validator,
     field_error,
@@ -25,7 +26,7 @@ from app.schemas.validators import (
 
 
 class TransactionTemplateSplitCreate(BaseModel):
-    category_id: int | None = None
+    category_id: RecordId | None = None
 
     amount: Decimal
 
@@ -62,7 +63,7 @@ class TransactionTemplateCreate(BaseModel):
 
     currency_code: str
 
-    category_id: int | None = None
+    category_id: RecordId | None = None
 
     description: str | None = Field(default=None, max_length=MAX_DESCRIPTION_LENGTH)
 

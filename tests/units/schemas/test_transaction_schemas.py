@@ -14,9 +14,9 @@ from app.schemas.transaction import (
     CURSOR_VERSION,
     FINGERPRINT_LENGTH,
     MAX_CURSOR_LENGTH,
-    MAX_TRANSACTION_ID,
     filters_fingerprint,
 )
+from app.schemas.validators import MAX_RECORD_ID
 
 CURSOR_DATE = date(2026, 8, 20)
 CURSOR_ID = 42
@@ -297,9 +297,7 @@ class TestTransactionFilters:
             ),
             pytest.param(cursor_for(TransactionFilters(), i=str(CURSOR_ID)), id="id_as_string"),
             pytest.param(cursor_for(TransactionFilters(), i=0), id="id_zero"),
-            pytest.param(
-                cursor_for(TransactionFilters(), i=MAX_TRANSACTION_ID + 1), id="id_above_max"
-            ),
+            pytest.param(cursor_for(TransactionFilters(), i=MAX_RECORD_ID + 1), id="id_above_max"),
             pytest.param(cursor_for(TransactionFilters(), d="2026-13-45"), id="corrupted_date"),
             pytest.param(cursor_for(TransactionFilters(), f=1), id="fingerprint_not_string"),
         ],
@@ -311,11 +309,11 @@ class TestTransactionFilters:
         assert_single_error(exc_info.value, ("cursor",), FieldErrorCode.INVALID_FORMAT)
 
     def test_cursor_id_at_max_success(self):
-        cursor = cursor_for(TransactionFilters(), i=MAX_TRANSACTION_ID)
+        cursor = cursor_for(TransactionFilters(), i=MAX_RECORD_ID)
 
         assert TransactionFilters(cursor=cursor).cursor_position == (
             CURSOR_DATE,
-            MAX_TRANSACTION_ID,
+            MAX_RECORD_ID,
         )
 
     def test_cursor_too_long_raises(self):

@@ -13,6 +13,7 @@ from tests.integration.endpoints.helpers import (
     FRACTIONAL_YEN_PARTS,
     MAX_AMOUNT_VALUE,
     OVER_MAX_AMOUNT_VALUE,
+    OVER_MAX_ID,
     UNSCALED_WHOLE_YEN,
     UNSCALED_WHOLE_YEN_PARTS,
     WHOLE_YEN,
@@ -1361,6 +1362,21 @@ class TestGetTransactionTemplateById:
         assert response.status_code == status.HTTP_404_NOT_FOUND
 
         assert "detail" in response.json()
+
+    async def test_get_template_by_id_over_max_rejected(
+        self,
+        client: AsyncClient,
+        authenticated_user: AuthenticatedUser,
+    ):
+        response = await client.get(
+            f"{API_TRANSACTION_TEMPLATES}/{OVER_MAX_ID}",
+            headers=authenticated_user["headers"],
+        )
+
+        assert response.status_code == status.HTTP_422_UNPROCESSABLE_CONTENT
+        assert_validation_error(
+            response, ["path", "transaction_template_id"], FieldErrorCode.LESS_THAN_EQUAL
+        )
 
     async def test_get_template_by_id_other_user_not_found(
         self,

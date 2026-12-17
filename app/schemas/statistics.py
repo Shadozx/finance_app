@@ -8,6 +8,7 @@ from app.core import AMOUNT_STEP, today
 from app.core.error_codes import FieldErrorCode
 from app.models.enums import TransactionType
 from app.schemas.validators import (
+    RecordId,
     currency_code_validator,
     field_error,
     validate_date_range,
@@ -20,7 +21,7 @@ class StatisticsFilters(BaseModel):
     currency_code: str | None = None
     start_date: date | None = None
     end_date: date | None = None
-    category_id: int | None = None
+    category_id: RecordId | None = None
 
     @field_validator("currency_code")
     @classmethod

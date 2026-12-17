@@ -2,9 +2,9 @@ import re
 from collections.abc import Callable
 from datetime import date
 from decimal import Decimal
-from typing import Any, LiteralString, cast
+from typing import Annotated, Any, LiteralString, cast
 
-from pydantic import ValidationInfo
+from pydantic import Field, ValidationInfo
 from pydantic_core import PydanticCustomError
 from sessionwarden import (
     MAX_PASSWORD_LENGTH,
@@ -29,6 +29,13 @@ MAX_NAME_LENGTH = 100
 
 # Shared by transactions and templates so the two limits cannot drift apart
 MAX_SPLITS = 50
+
+# Record ids are Integer (int4) columns. asyncpg cannot encode a larger value, so an id beyond
+# this bound would reach the client as a 500; the bound turns it into a 422.
+MAX_RECORD_ID = 2_147_483_647
+
+# The id of a record as the API accepts it: in a path, a request body, a filter or a cursor
+RecordId = Annotated[int, Field(ge=1, le=MAX_RECORD_ID)]
 
 
 def field_error(

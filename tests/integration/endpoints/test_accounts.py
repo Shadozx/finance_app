@@ -13,6 +13,7 @@ from tests.integration.endpoints.helpers import (
     NEGATIVE_WHOLE_YEN,
     NO_CREDIT_LIMIT,
     OVER_MAX_AMOUNT_VALUE,
+    OVER_MAX_ID,
     UNDER_MIN_BALANCE_VALUE,
     WHOLE_YEN,
     account_payload,
@@ -895,6 +896,28 @@ class TestGetAccountById:
 
         assert response.status_code == status.HTTP_404_NOT_FOUND
         assert_no_field_errors(response, ErrorCode.NOT_FOUND)
+
+    @pytest.mark.parametrize(
+        "account_id, code",
+        [
+            pytest.param(0, FieldErrorCode.GREATER_THAN_EQUAL, id="zero"),
+            pytest.param(OVER_MAX_ID, FieldErrorCode.LESS_THAN_EQUAL, id="over_max"),
+        ],
+    )
+    async def test_get_account_by_id_out_of_range_rejected(
+        self,
+        client: AsyncClient,
+        authenticated_user: AuthenticatedUser,
+        account_id: int,
+        code: FieldErrorCode,
+    ):
+        response = await client.get(
+            f"{API_ACCOUNTS}/{account_id}",
+            headers=authenticated_user["headers"],
+        )
+
+        assert response.status_code == status.HTTP_422_UNPROCESSABLE_CONTENT
+        assert_validation_error(response, ["path", "account_id"], code)
 
     async def test_get_account_by_id_other_user_not_found(
         self,

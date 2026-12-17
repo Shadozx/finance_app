@@ -15,6 +15,7 @@ from tests.integration.endpoints.helpers import (
     FRACTIONAL_YEN_PARTS,
     MAX_AMOUNT_VALUE,
     OVER_MAX_AMOUNT_VALUE,
+    OVER_MAX_ID,
     SPLIT_DOLLAR_PARTS,
     SPLIT_DOLLARS,
     SPLIT_SETTLED_YEN,
@@ -719,6 +720,26 @@ class TestCreateTransaction:
 
         assert response.status_code == status.HTTP_404_NOT_FOUND
         assert_field_error(response, ErrorCode.NOT_FOUND, ["body", "account_id"])
+
+    async def test_create_transaction_with_account_id_over_max_fails(
+        self,
+        client: AsyncClient,
+        authenticated_user: AuthenticatedUser,
+        active_currency: CurrencyData,
+    ):
+        payload = transaction_payload(
+            currency_code=active_currency["code"],
+            account_id=OVER_MAX_ID,
+        )
+
+        response = await client.post(
+            API_TRANSACTIONS,
+            json=payload,
+            headers=authenticated_user["headers"],
+        )
+
+        assert response.status_code == status.HTTP_422_UNPROCESSABLE_CONTENT
+        assert_validation_error(response, ["body", "account_id"], FieldErrorCode.LESS_THAN_EQUAL)
 
     async def test_create_transaction_with_archived_account_fails(
         self,
@@ -2462,6 +2483,20 @@ class TestGetTransactionsFilters:
         field_name = next(iter(params))
         assert response.json()["errors"][0]["loc"] == ["query", field_name]
 
+    async def test_get_transactions_account_id_over_max_fails(
+        self,
+        client: AsyncClient,
+        authenticated_user: AuthenticatedUser,
+    ):
+        response = await client.get(
+            API_TRANSACTIONS,
+            params={"account_id": OVER_MAX_ID},
+            headers=authenticated_user["headers"],
+        )
+
+        assert response.status_code == status.HTTP_422_UNPROCESSABLE_CONTENT
+        assert_validation_error(response, ["query", "account_id"], FieldErrorCode.LESS_THAN_EQUAL)
+
     async def test_get_transactions_filter_by_category_includes_subcategories(
         self,
         client: AsyncClient,
@@ -2893,6 +2928,21 @@ class TestGetTransactionById:
 
         assert response.status_code == status.HTTP_404_NOT_FOUND
         assert "detail" in response.json()
+
+    async def test_get_transaction_id_over_max_fails(
+        self,
+        client: AsyncClient,
+        authenticated_user: AuthenticatedUser,
+    ):
+        response = await client.get(
+            f"{API_TRANSACTIONS}/{OVER_MAX_ID}",
+            headers=authenticated_user["headers"],
+        )
+
+        assert response.status_code == status.HTTP_422_UNPROCESSABLE_CONTENT
+        assert_validation_error(
+            response, ["path", "transaction_id"], FieldErrorCode.LESS_THAN_EQUAL
+        )
 
     async def test_get_transaction_regular_without_counterpart(
         self,

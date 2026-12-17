@@ -1150,7 +1150,9 @@ class TestResolveSplits:
         WHEN: resolve_splits called
         THEN: The parts add up to settled_amount exactly
         """
-        splits = [TransactionSplitCreate(category_id=i, amount=Decimal("1.00")) for i in range(7)]
+        splits = [
+            TransactionSplitCreate(category_id=i, amount=Decimal("1.00")) for i in range(1, 8)
+        ]
 
         result = resolve_splits(
             Decimal("7.00"), Decimal("100.00"), splits, settled_currency=existing_currency

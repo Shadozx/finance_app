@@ -24,6 +24,7 @@ from app.schemas.pagination import RecordLimit, decode_cursor, encode_cursor
 from app.schemas.validators import (
     MAX_DESCRIPTION_LENGTH,
     MAX_SPLITS,
+    RecordId,
     amount_validator,
     currency_code_validator,
     field_error,
@@ -33,7 +34,7 @@ from app.schemas.validators import (
 
 
 class TransactionSplitCreate(BaseModel):
-    category_id: int | None = None
+    category_id: RecordId | None = None
     amount: Decimal
     description: str | None = Field(default=None, max_length=MAX_DESCRIPTION_LENGTH)
 
@@ -66,11 +67,11 @@ class TransactionCreate(BaseModel):
 
     settled_amount: Decimal | None = None
 
-    category_id: int | None = None
+    category_id: RecordId | None = None
 
     description: str | None = Field(default=None, max_length=MAX_DESCRIPTION_LENGTH)
 
-    account_id: int
+    account_id: RecordId
 
     date: date
 
@@ -187,10 +188,6 @@ CursorVersion = Literal[1]
 
 CURSOR_VERSION: CursorVersion = 1
 
-# transactions.id is an Integer (int4). asyncpg cannot encode a larger value, so a forged cursor
-# with one would reach the client as a 500; this bound turns it into a 422.
-MAX_TRANSACTION_ID = 2_147_483_647
-
 # Longest cursor the API reads. A payload is about a hundred characters once encoded; the bound
 # keeps an oversized string away from the decoder.
 MAX_CURSOR_LENGTH = 256
@@ -214,7 +211,7 @@ class TransactionCursor(BaseModel):
 
     v: CursorVersion
     d: date
-    i: int = Field(ge=1, le=MAX_TRANSACTION_ID)
+    i: RecordId
     f: str
 
 
@@ -244,9 +241,9 @@ class TransactionFilters(BaseModel):
 
     end_date: date | None = None
 
-    category_id: int | None = None
+    category_id: RecordId | None = None
 
-    account_id: int | None = None
+    account_id: RecordId | None = None
 
     # Keep it the last field: a validator sees only the fields declared above it, and the
     # fingerprint check needs every filter

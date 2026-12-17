@@ -11,6 +11,7 @@ from tests.integration.endpoints.helpers import (
     FRACTIONAL_YEN,
     MAX_AMOUNT_VALUE,
     OVER_MAX_AMOUNT_VALUE,
+    OVER_MAX_ID,
     WHOLE_YEN,
     account_payload,
     assert_field_error,
@@ -293,6 +294,28 @@ class TestCreateTransfer:
 
         assert response.status_code == status.HTTP_404_NOT_FOUND
         assert "detail" in response.json()
+
+    async def test_create_transfer_with_from_account_id_over_max_fails(
+        self,
+        client: AsyncClient,
+        authenticated_user: AuthenticatedUser,
+        created_account: AccountData,
+    ):
+        payload = transfer_payload(
+            from_account_id=OVER_MAX_ID,
+            to_account_id=created_account["id"],
+        )
+
+        response = await client.post(
+            API_TRANSFERS,
+            json=payload,
+            headers=authenticated_user["headers"],
+        )
+
+        assert response.status_code == status.HTTP_422_UNPROCESSABLE_CONTENT
+        assert_validation_error(
+            response, ["body", "from_account_id"], FieldErrorCode.LESS_THAN_EQUAL
+        )
 
     @pytest.mark.parametrize(
         "payload_update, reason",

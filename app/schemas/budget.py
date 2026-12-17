@@ -15,6 +15,7 @@ from app.core import AMOUNT_STEP
 from app.core.error_codes import FieldErrorCode
 from app.schemas.pagination import RecordPagination
 from app.schemas.validators import (
+    RecordId,
     amount_validator,
     currency_code_validator,
     field_error,
@@ -33,7 +34,7 @@ class BudgetCreate(BaseModel):
 
     currency_code: str
 
-    category_id: int
+    category_id: RecordId
 
     start_date: date
 
@@ -108,7 +109,7 @@ class BudgetResponse(BaseModel):
 class BudgetFilters(RecordPagination):
     currency_code: str | None = None
 
-    category_id: int | None = None
+    category_id: RecordId | None = None
 
     start_date: date | None = None
 

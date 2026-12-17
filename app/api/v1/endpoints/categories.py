@@ -4,6 +4,7 @@ from app.api.dependencies import get_category_service, get_current_user
 from app.models import TransactionType, User
 from app.schemas import CategoryCreate, CategoryResponse, CategoryStatus, CategoryUpdate, Page
 from app.schemas.pagination import MAX_PAGE_OFFSET
+from app.schemas.validators import RecordId
 from app.services import CategoryService
 
 router = APIRouter(prefix="/categories", tags=["categories"])
@@ -40,7 +41,7 @@ async def get_user_categories(
     response_model=CategoryResponse,
 )
 async def update_category(
-    category_id: int,
+    category_id: RecordId,
     data: CategoryUpdate,
     current_user: User = Depends(get_current_user),
     category_service: CategoryService = Depends(get_category_service),
@@ -53,7 +54,7 @@ async def update_category(
     status_code=status.HTTP_204_NO_CONTENT,
 )
 async def delete_category(
-    category_id: int,
+    category_id: RecordId,
     current_user: User = Depends(get_current_user),
     category_service: CategoryService = Depends(get_category_service),
 ):
@@ -62,7 +63,7 @@ async def delete_category(
 
 @router.post("/{category_id}/restore", response_model=CategoryResponse)
 async def restore_category(
-    category_id: int,
+    category_id: RecordId,
     current_user: User = Depends(get_current_user),
     category_service: CategoryService = Depends(get_category_service),
 ):

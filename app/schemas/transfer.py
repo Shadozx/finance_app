@@ -6,13 +6,13 @@ from pydantic import BaseModel, Field, ValidationInfo, field_serializer, field_v
 
 from app.core import AMOUNT_STEP
 from app.core.error_codes import FieldErrorCode
-from app.schemas.validators import MAX_DESCRIPTION_LENGTH, amount_validator, field_error
+from app.schemas.validators import MAX_DESCRIPTION_LENGTH, RecordId, amount_validator, field_error
 
 
 class TransferCreate(BaseModel):
-    from_account_id: int
+    from_account_id: RecordId
 
-    to_account_id: int
+    to_account_id: RecordId
 
     from_amount: Decimal
 
