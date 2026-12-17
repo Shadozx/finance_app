@@ -14,11 +14,9 @@ class TestGetActiveCurrencies:
         currency_repo_mock: CurrencyRepository,
     ):
         active_currencies = [
-            Currency(
-                code="UAH", symbol="₴", name="Ukrainian Hryvnia", is_active=True, decimal_places=2
-            ),
-            Currency(code="USD", symbol="$", name="US Dollar", is_active=True, decimal_places=2),
-            Currency(code="EUR", symbol="€", name="Euro", is_active=True, decimal_places=2),
+            Currency(code="UAH", name="Ukrainian Hryvnia", is_active=True, decimal_places=2),
+            Currency(code="USD", name="US Dollar", is_active=True, decimal_places=2),
+            Currency(code="EUR", name="Euro", is_active=True, decimal_places=2),
         ]
         currency_repo_mock.get_active.return_value = active_currencies
 
@@ -51,7 +49,6 @@ class TestGetActiveCurrencies:
         rows = [
             Currency(
                 code=f"C{index:02d}",
-                symbol="¤",
                 name=f"Currency {index}",
                 is_active=True,
                 decimal_places=2,
@@ -77,7 +74,6 @@ class TestGetActiveCurrencies:
         rows = [
             Currency(
                 code=f"C{index:02d}",
-                symbol="¤",
                 name=f"Currency {index}",
                 is_active=True,
                 decimal_places=2,
@@ -101,7 +97,6 @@ class TestGetActiveCurrencies:
         rows = [
             Currency(
                 code=f"C{index:02d}",
-                symbol="¤",
                 name=f"Currency {index}",
                 is_active=True,
                 decimal_places=2,

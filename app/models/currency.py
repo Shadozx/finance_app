@@ -9,8 +9,6 @@ class Currency(Base):
 
     code: Mapped[str] = mapped_column(String(3), primary_key=True)
 
-    symbol: Mapped[str] = mapped_column(String(5))
-
     name: Mapped[str] = mapped_column(String(50))
 
     is_active: Mapped[bool] = mapped_column(Boolean, default=True)

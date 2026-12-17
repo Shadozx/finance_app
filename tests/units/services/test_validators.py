@@ -623,7 +623,6 @@ class TestValidateCurrency:
         assert_model_fields(
             result,
             code=existing_currency.code,
-            symbol=existing_currency.symbol,
             name=existing_currency.name,
             is_active=existing_currency.is_active,
         )

@@ -41,6 +41,7 @@ CATEGORY_PARENT_REVISION = "744cae7a880f"
 BUDGET_SUBCATEGORIES_REVISION = "2714efbb43ab"
 ACCOUNT_TYPE_REVISION = "5daa694d6411"
 CURRENCY_DECIMAL_PLACES_REVISION = "d3c5f5976f2b"
+CURRENCY_SYMBOL_REVISION = "87ca5842ee8d"
 
 USERNAME = "TestUser"
 USERNAME_OTHER_CASE = USERNAME.lower()
@@ -64,6 +65,11 @@ SEEDED_CURRENCY_COUNT = 5
 DECIMAL_PLACES_CONSTRAINT = "check_currency_decimal_places_range"
 SEEDED_DECIMAL_PLACES = 2
 NEW_CURRENCY_CODE = "JPY"
+NEW_CURRENCY_DECIMAL_PLACES = 0
+# The symbols the seed migration gave the reference currencies
+SEEDED_SYMBOLS = {"EUR": "€", "GBP": "£", "PLN": "zł", "UAH": "₴", "USD": "$"}
+# The symbol column as the initial migration created it
+SYMBOL_LENGTH = 5
 
 # Every user_sessions column that exists before the refresh generation is added
 USER_SESSION_COLUMNS_BEFORE_REFRESH_GENERATION = (
@@ -1388,3 +1394,65 @@ class TestDataMigrations:
         assert row.currencies == SEEDED_CURRENCY_COUNT
         assert row.decimal_places_columns == 0
         assert not await constraint_exists(migrations_engine, DECIMAL_PLACES_CONSTRAINT)
+
+    async def test_currency_symbol_upgrade_removes_column_and_keeps_currencies(
+        self,
+        migrations_engine: AsyncEngine,
+        alembic_config: Config,
+    ):
+        await upgrade(migrations_engine, alembic_config, CURRENCY_SYMBOL_REVISION)
+
+        row = await fetch_row(
+            migrations_engine,
+            "SELECT (SELECT count(*) FROM currencies) AS currencies,"
+            " (SELECT count(*) FROM information_schema.columns"
+            "  WHERE table_name = 'currencies' AND column_name = 'symbol')"
+            " AS symbol_columns",
+        )
+        assert row.currencies == SEEDED_CURRENCY_COUNT
+        assert row.symbol_columns == 0
+
+    async def test_currency_symbol_downgrade_restores_seeded_symbols_and_codes_for_others(
+        self,
+        migrations_engine: AsyncEngine,
+        alembic_config: Config,
+    ):
+        await upgrade(migrations_engine, alembic_config, CURRENCY_SYMBOL_REVISION)
+        await insert(
+            migrations_engine,
+            "INSERT INTO currencies (code, name, is_active, decimal_places)"
+            " VALUES (:code, :code, true, :decimal_places)",
+            code=NEW_CURRENCY_CODE,
+            decimal_places=NEW_CURRENCY_DECIMAL_PLACES,
+        )
+
+        await downgrade(migrations_engine, alembic_config, before(CURRENCY_SYMBOL_REVISION))
+
+        row = await fetch_row(
+            migrations_engine,
+            "SELECT array_agg(code ORDER BY code) AS codes,"
+            " array_agg(symbol ORDER BY code) AS symbols"
+            " FROM currencies",
+        )
+        assert dict(zip(row.codes, row.symbols, strict=True)) == {
+            **SEEDED_SYMBOLS,
+            NEW_CURRENCY_CODE: NEW_CURRENCY_CODE,
+        }
+
+    async def test_currency_symbol_downgrade_restores_column_type(
+        self,
+        migrations_engine: AsyncEngine,
+        alembic_config: Config,
+    ):
+        await upgrade(migrations_engine, alembic_config, CURRENCY_SYMBOL_REVISION)
+
+        await downgrade(migrations_engine, alembic_config, before(CURRENCY_SYMBOL_REVISION))
+
+        row = await fetch_row(
+            migrations_engine,
+            "SELECT character_maximum_length AS length, is_nullable = 'YES' AS nullable"
+            " FROM information_schema.columns"
+            " WHERE table_name = 'currencies' AND column_name = 'symbol'",
+        )
+        assert row.length == SYMBOL_LENGTH
+        assert row.nullable is False

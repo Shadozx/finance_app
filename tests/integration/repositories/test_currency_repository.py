@@ -13,7 +13,6 @@ class TestGetActive:
     ):
         inactive_currency = Currency(
             code="EUR",
-            symbol="€",
             name="Euro",
             is_active=False,
             decimal_places=2,
@@ -36,7 +35,6 @@ class TestGetActive:
     ):
         eur_currency = Currency(
             code="EUR",
-            symbol="€",
             name="Euro",
             is_active=True,
             decimal_places=2,
@@ -61,7 +59,6 @@ class TestGetActive:
     ):
         eur_currency = Currency(
             code="EUR",
-            symbol="€",
             name="Euro",
             is_active=True,
             decimal_places=2,

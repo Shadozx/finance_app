@@ -243,20 +243,18 @@ def existing_category(
 
 @pytest.fixture
 def existing_currency():
-    return Currency(
-        code="UAH", symbol="₴", name="Ukrainian Hryvnia", is_active=True, decimal_places=2
-    )
+    return Currency(code="UAH", name="Ukrainian Hryvnia", is_active=True, decimal_places=2)
 
 
 @pytest.fixture
 def existing_usd_currency():
-    return Currency(code="USD", symbol="$", name="US Dollar", is_active=True, decimal_places=2)
+    return Currency(code="USD", name="US Dollar", is_active=True, decimal_places=2)
 
 
 @pytest.fixture
 def yen_currency():
     """A currency without a fractional part."""
-    return Currency(code="JPY", symbol="¥", name="Yen", is_active=True, decimal_places=0)
+    return Currency(code="JPY", name="Yen", is_active=True, decimal_places=0)
 
 
 @pytest.fixture

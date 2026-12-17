@@ -267,7 +267,6 @@ async def active_currency(test_session: AsyncSession) -> CurrencyData:
     currency = Currency(
         code="USD",
         name="US Dollar",
-        symbol="$",
         is_active=True,
         decimal_places=2,
     )
@@ -279,7 +278,6 @@ async def active_currency(test_session: AsyncSession) -> CurrencyData:
     return {
         "code": currency.code,
         "name": currency.name,
-        "symbol": currency.symbol,
         "is_active": currency.is_active,
         "decimal_places": currency.decimal_places,
     }
@@ -287,9 +285,7 @@ async def active_currency(test_session: AsyncSession) -> CurrencyData:
 
 @pytest.fixture
 async def inactive_currency(test_session: AsyncSession) -> CurrencyData:
-    currency = Currency(
-        code="OLD", name="Old Currency", symbol="¤", is_active=False, decimal_places=2
-    )
+    currency = Currency(code="OLD", name="Old Currency", is_active=False, decimal_places=2)
 
     test_session.add(currency)
     await test_session.commit()
@@ -298,7 +294,6 @@ async def inactive_currency(test_session: AsyncSession) -> CurrencyData:
     return {
         "code": currency.code,
         "name": currency.name,
-        "symbol": currency.symbol,
         "is_active": currency.is_active,
         "decimal_places": currency.decimal_places,
     }
@@ -324,7 +319,6 @@ async def second_currency(
     currency = Currency(
         code="UAH",
         name="Ukrainian Hryvnia",
-        symbol="\u20b4",
         is_active=True,
         decimal_places=2,
     )
@@ -336,7 +330,6 @@ async def second_currency(
     return {
         "code": currency.code,
         "name": currency.name,
-        "symbol": currency.symbol,
         "is_active": currency.is_active,
         "decimal_places": currency.decimal_places,
     }
@@ -359,7 +352,7 @@ async def uah_account(
 @pytest.fixture
 async def yen_currency(test_session: AsyncSession) -> CurrencyData:
     """A currency without a fractional part: its amounts must be whole."""
-    currency = Currency(code="JPY", name="Yen", symbol="¥", is_active=True, decimal_places=0)
+    currency = Currency(code="JPY", name="Yen", is_active=True, decimal_places=0)
 
     test_session.add(currency)
     await test_session.commit()
@@ -368,7 +361,6 @@ async def yen_currency(test_session: AsyncSession) -> CurrencyData:
     return {
         "code": currency.code,
         "name": currency.name,
-        "symbol": currency.symbol,
         "is_active": currency.is_active,
         "decimal_places": currency.decimal_places,
     }
@@ -390,7 +382,7 @@ async def yen_account(
 @pytest.fixture
 async def won_currency(test_session: AsyncSession) -> CurrencyData:
     """A second currency without a fractional part, for a transaction settled in another one."""
-    currency = Currency(code="KRW", name="Won", symbol="₩", is_active=True, decimal_places=0)
+    currency = Currency(code="KRW", name="Won", is_active=True, decimal_places=0)
 
     test_session.add(currency)
     await test_session.commit()
@@ -399,7 +391,6 @@ async def won_currency(test_session: AsyncSession) -> CurrencyData:
     return {
         "code": currency.code,
         "name": currency.name,
-        "symbol": currency.symbol,
         "is_active": currency.is_active,
         "decimal_places": currency.decimal_places,
     }
