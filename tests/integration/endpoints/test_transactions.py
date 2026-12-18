@@ -13,6 +13,10 @@ from tests.integration.endpoints.helpers import (
     FRACTIONAL_WON,
     FRACTIONAL_YEN,
     FRACTIONAL_YEN_PARTS,
+    HALF_YEN_SPLIT_DOLLAR_PARTS,
+    HALF_YEN_SPLIT_DOLLARS,
+    HALF_YEN_SPLIT_SETTLED_YEN,
+    HALF_YEN_SPLIT_SETTLED_YEN_PARTS,
     MAX_AMOUNT_VALUE,
     OVER_MAX_AMOUNT_VALUE,
     OVER_MAX_ID,
@@ -1603,6 +1607,35 @@ class TestCreateTransaction:
         assert [
             split["settled_amount"] for split in response.json()["splits"]
         ] == SPLIT_SETTLED_YEN_PARTS
+
+    async def test_create_transaction_splits_below_settled_step_settle_as_zero(
+        self,
+        client: AsyncClient,
+        authenticated_user: AuthenticatedUser,
+        yen_account: AccountData,
+        active_currency: CurrencyData,
+        created_category: CategoryData,
+    ):
+        """Parts worth less than a yen each still settle within the charged amount: the whole
+        yen go to some parts and the rest settle as zero, none goes below zero."""
+        payload = transaction_payload(
+            amount=HALF_YEN_SPLIT_DOLLARS,
+            currency_code=active_currency["code"],
+            settled_amount=HALF_YEN_SPLIT_SETTLED_YEN,
+            account_id=yen_account["id"],
+            splits=[
+                split_payload(created_category["id"], part) for part in HALF_YEN_SPLIT_DOLLAR_PARTS
+            ],
+        )
+
+        response = await client.post(
+            API_TRANSACTIONS, json=payload, headers=authenticated_user["headers"]
+        )
+
+        assert response.status_code == status.HTTP_201_CREATED
+        assert [
+            split["settled_amount"] for split in response.json()["splits"]
+        ] == HALF_YEN_SPLIT_SETTLED_YEN_PARTS
 
     async def test_create_transaction_fractional_amounts_in_two_currencies_rejected(
         self,

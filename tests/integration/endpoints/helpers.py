@@ -80,6 +80,12 @@ SPLIT_DOLLARS = "30.00"
 SPLIT_DOLLAR_PARTS = ("10.00", "10.00", "10.00")
 SPLIT_SETTLED_YEN = "1000.00"
 SPLIT_SETTLED_YEN_PARTS = ["333.00", "333.00", "334.00"]
+# A dollar transaction in four equal parts settled on a yen account, each part worth half
+# a yen: the two yen go to the last two parts and the first two settle as zero
+HALF_YEN_SPLIT_DOLLARS = "4.00"
+HALF_YEN_SPLIT_DOLLAR_PARTS = ("1.00", "1.00", "1.00", "1.00")
+HALF_YEN_SPLIT_SETTLED_YEN = "2.00"
+HALF_YEN_SPLIT_SETTLED_YEN_PARTS = ["0.00", "0.00", "1.00", "1.00"]
 
 # Passes every strength rule, so only the length can reject it
 OVER_MAX_PASSWORD = ("a1" * MAX_PASSWORD_LENGTH)[: MAX_PASSWORD_LENGTH + 1]

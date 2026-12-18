@@ -1125,11 +1125,14 @@ class TestResolveSplits:
 
         assert result == [Decimal("625.00"), Decimal("375.00")]
 
-    def test_resolve_splits_uneven_division_last_takes_remainder(self, existing_currency: Currency):
+    def test_resolve_splits_uneven_division_later_part_takes_cent(
+        self, existing_currency: Currency
+    ):
         """
         GIVEN: 24.00 spent abroad, charged as 1000.00, split 2 / 20 / 2
         WHEN: resolve_splits called
-        THEN: Equal input parts get different settled amounts — the last absorbs the cent
+        THEN: Every part loses the same in rounding, so the leftover cent goes to the later one
+        and equal input parts get different settled amounts
         """
         splits = [
             TransactionSplitCreate(category_id=7, amount=Decimal("2.00")),
@@ -1160,11 +1163,14 @@ class TestResolveSplits:
 
         assert sum(result) == Decimal("100.00")
 
-    def test_resolve_splits_three_equal_parts(self, existing_currency: Currency):
+    def test_resolve_splits_three_equal_parts_later_part_takes_cent(
+        self, existing_currency: Currency
+    ):
         """
         GIVEN: 10.00 split into three equal parts, settled in the same currency
         WHEN: resolve_splits called
-        THEN: Parts add up exactly, the last one absorbs the rounding
+        THEN: Parts add up exactly; equal parts lose the same in rounding, so the
+        leftover cent goes to the later one
         """
         splits = [
             TransactionSplitCreate(category_id=7, amount=Decimal("1.00")),
@@ -1196,4 +1202,54 @@ class TestResolveSplits:
         )
 
         assert result == [Decimal("333"), Decimal("333"), Decimal("334")]
+        assert sum(result) == settled_amount
+
+    def test_resolve_splits_many_equal_parts_spread_cents(self, existing_currency: Currency):
+        """
+        GIVEN: 24.00 spent abroad, charged as 1000.00, split into twelve parts of 2.00
+        WHEN: resolve_splits called
+        THEN: The four leftover cents go one each to the last four parts, so no part
+        differs from another by more than a cent
+        """
+        split_amount = Decimal("2.00")
+        split_count = 12
+        settled_amount = Decimal("1000.00")
+        rounded_down_part = Decimal("83.33")
+        rounded_up_part = Decimal("83.34")
+        leftover_cents = 4
+        splits = [
+            TransactionSplitCreate(category_id=i, amount=split_amount)
+            for i in range(1, split_count + 1)
+        ]
+
+        result = resolve_splits(
+            split_amount * split_count, settled_amount, splits, settled_currency=existing_currency
+        )
+
+        assert result == (
+            [rounded_down_part] * (split_count - leftover_cents)
+            + [rounded_up_part] * leftover_cents
+        )
+        assert sum(result) == settled_amount
+
+    def test_resolve_splits_whole_currency_part_below_step_is_zero(self, yen_currency: Currency):
+        """
+        GIVEN: 4.00 spent abroad, charged as 2 yen, split into four parts of 1.00
+        WHEN: resolve_splits called for an account in yen
+        THEN: Each part is worth half a yen; the two yen go to the last two parts
+        and the first two settle as zero
+        """
+        split_amount = Decimal("1.00")
+        split_count = 4
+        settled_amount = Decimal("2")
+        splits = [
+            TransactionSplitCreate(category_id=i, amount=split_amount)
+            for i in range(1, split_count + 1)
+        ]
+
+        result = resolve_splits(
+            split_amount * split_count, settled_amount, splits, settled_currency=yen_currency
+        )
+
+        assert result == [Decimal("0"), Decimal("0"), Decimal("1"), Decimal("1")]
         assert sum(result) == settled_amount
