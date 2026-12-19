@@ -1253,3 +1253,29 @@ class TestResolveSplits:
 
         assert result == [Decimal("0"), Decimal("0"), Decimal("1"), Decimal("1")]
         assert sum(result) == settled_amount
+
+    def test_resolve_splits_large_amounts_compare_exact_remainders(
+        self, existing_currency: Currency
+    ):
+        """
+        GIVEN: Amounts of thirteen digits, so the product of a split and settled_amount
+        has more digits than the default Decimal precision of 28
+        WHEN: resolve_splits called
+        THEN: The cent goes to the first split, whose exact remainder is slightly larger;
+        rounded at the default precision, both remainders would tie and the cent would go
+        to the later split
+        """
+        amount = Decimal("1640138256330.49")
+        settled_amount = Decimal("5204192910635.37")
+        first_split_amount = Decimal("489982505358.82")
+        second_split_amount = Decimal("1150155750971.67")
+        first_settled_part = Decimal("1554724713530.44")
+        second_settled_part = Decimal("3649468197104.93")
+        splits = [
+            TransactionSplitCreate(category_id=7, amount=first_split_amount),
+            TransactionSplitCreate(category_id=12, amount=second_split_amount),
+        ]
+
+        result = resolve_splits(amount, settled_amount, splits, settled_currency=existing_currency)
+
+        assert result == [first_settled_part, second_settled_part]

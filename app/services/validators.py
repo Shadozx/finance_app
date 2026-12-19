@@ -1,5 +1,5 @@
 from collections.abc import Sequence, Set
-from decimal import Decimal
+from decimal import Decimal, localcontext
 
 import structlog
 
@@ -11,6 +11,7 @@ from app.core.exceptions import (
     NotFoundException,
     ValidationException,
 )
+from app.core.money import AMOUNT_PRECISION
 from app.models import (
     USABLE_CATEGORY_TYPES,
     Account,
@@ -511,36 +512,26 @@ def resolve_splits(
     *,
     settled_currency: Currency,
 ) -> list[Decimal]:
-    """Distribute settled_amount across splits proportionally to their amount.
+    """Distribute settled_amount across splits in proportion to their amount.
 
-    Uses the largest remainder method in steps of the account currency, so the
-    parts of an account without a fractional part stay whole:
-    every part is first rounded down to a whole number of steps, then the steps
-    still missing up to settled_amount go one each to the parts that lost the
-    most in rounding. There are fewer of them than splits, so no part moves by
-    more than one step. On equal losses the later split takes the step.
-    Losses are compared as exact remainders of split.amount * settled_amount
-    divided by amount * step, not through a rate: equal splits then tie exactly
-    instead of differing by noise in the last digits of Decimal precision.
-    The parts add up to settled_amount exactly, as long as settled_amount itself
-    has already been checked against the account currency. A split too small
-    for one step settles as zero.
-    Returns settled amounts in the same order as the input splits.
-    Assumes amount > 0 — the schema rejects splits on a zero-amount transaction.
+    Largest remainder method in account currency steps; ties go to the later split.
     """
     step = currency_step(settled_currency)
-    divisor = amount * step
 
-    divisions = [divmod(split.amount * settled_amount, divisor) for split in splits]
-    steps = [whole_steps for whole_steps, _ in divisions]
+    # The product of two amounts needs 2 * AMOUNT_PRECISION digits to stay exact
+    with localcontext(prec=2 * AMOUNT_PRECISION):
+        divisor = amount * step
 
-    missing_steps = int(settled_amount / step - sum(steps))
-    by_loss = sorted(
-        range(len(splits)),
-        key=lambda index: (divisions[index][1], index),
-        reverse=True,
-    )
-    for index in by_loss[:missing_steps]:
-        steps[index] += 1
+        divisions = [divmod(split.amount * settled_amount, divisor) for split in splits]
+        steps = [whole_steps for whole_steps, _ in divisions]
 
-    return [whole_steps * step for whole_steps in steps]
+        missing_steps = int(settled_amount / step - sum(steps))
+        by_loss = sorted(
+            range(len(splits)),
+            key=lambda index: (divisions[index][1], index),
+            reverse=True,
+        )
+        for index in by_loss[:missing_steps]:
+            steps[index] += 1
+
+        return [whole_steps * step for whole_steps in steps]
