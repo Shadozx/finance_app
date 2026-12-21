@@ -17,6 +17,7 @@ OTHER_USERNAME = "other"
 ARCHIVED_AT = datetime(2026, 3, 15, tzinfo=UTC)
 OTHER_PARENT_NAME = "Other parent"
 OTHER_SUBCATEGORY_NAME = "Other subcategory"
+PARENT_OWNER_CONSTRAINT = "fk_user_category_parent"
 
 
 @pytest.fixture
@@ -159,6 +160,19 @@ class TestAdd:
 
         with pytest.raises(IntegrityError):
             await category_repository.add(orphan)
+
+    async def test_add_other_users_parent_raises_integrity_error(
+        self, category_repository: CategoryRepository, category: Category, other_user: User
+    ):
+        other_users_category = Category(
+            type=CategoryType.ANY,
+            name=OTHER_SUBCATEGORY_NAME,
+            user_id=other_user.id,
+            parent_id=category.id,
+        )
+
+        with pytest.raises(IntegrityError, match=PARENT_OWNER_CONSTRAINT):
+            await category_repository.add(other_users_category)
 
 
 class TestUserDeletion:

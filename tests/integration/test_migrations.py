@@ -43,12 +43,18 @@ ACCOUNT_TYPE_REVISION = "5daa694d6411"
 CURRENCY_DECIMAL_PLACES_REVISION = "d3c5f5976f2b"
 CURRENCY_SYMBOL_REVISION = "87ca5842ee8d"
 ISO_CURRENCIES_REVISION = "c25fec9edd28"
+CATEGORY_PARENT_OWNER_REVISION = "b273aa50f210"
 
 USERNAME = "TestUser"
 USERNAME_OTHER_CASE = USERNAME.lower()
 OTHER_USER_EMAIL = "other_user@test.com"
+# Differs from USERNAME not only in case, so the case-insensitive index lets both in
+OTHER_USERNAME = "OtherUser"
 OLD_USERNAME_CONSTRAINT = "users_username_key"
 OWN_PARENT_CONSTRAINT = "check_category_not_own_parent"
+PARENT_OWNER_CONSTRAINT = "fk_user_category_parent"
+USER_CATEGORY_ID_CONSTRAINT = "uq_user_category_id"
+OLD_PARENT_CONSTRAINT = "categories_parent_id_fkey"
 CATEGORY_NAME = "Food"
 OTHER_CATEGORY_NAME = "Transport"
 USERNAME_INDEX = "uq_users_username_lower"
@@ -1549,3 +1555,39 @@ class TestDataMigrations:
             **SEEDED_NAMES,
             TEST_CURRENCY_CODE: TEST_CURRENCY_CODE,
         }
+
+    async def test_category_parent_owner_upgrade_other_users_parent_raises_integrity_error(
+        self,
+        migrations_engine: AsyncEngine,
+        alembic_config: Config,
+    ):
+        await upgrade(migrations_engine, alembic_config, CATEGORY_PARENT_OWNER_REVISION)
+        user_id = await self.insert_user_named(migrations_engine, USERNAME)
+        other_user_id = await self.insert_user_named(
+            migrations_engine, OTHER_USERNAME, email=OTHER_USER_EMAIL
+        )
+        parent_id = await self.insert_category_named(migrations_engine, user_id, CATEGORY_NAME)
+        category_id = await self.insert_category_named(
+            migrations_engine, other_user_id, OTHER_CATEGORY_NAME
+        )
+
+        with pytest.raises(IntegrityError, match=PARENT_OWNER_CONSTRAINT):
+            await insert(
+                migrations_engine,
+                "UPDATE categories SET parent_id = :parent_id WHERE id = :category_id",
+                parent_id=parent_id,
+                category_id=category_id,
+            )
+
+    async def test_category_parent_owner_downgrade_restores_single_column_key(
+        self,
+        migrations_engine: AsyncEngine,
+        alembic_config: Config,
+    ):
+        await upgrade(migrations_engine, alembic_config, CATEGORY_PARENT_OWNER_REVISION)
+
+        await downgrade(migrations_engine, alembic_config, before(CATEGORY_PARENT_OWNER_REVISION))
+
+        assert not await constraint_exists(migrations_engine, PARENT_OWNER_CONSTRAINT)
+        assert not await constraint_exists(migrations_engine, USER_CATEGORY_ID_CONSTRAINT)
+        assert await constraint_exists(migrations_engine, OLD_PARENT_CONSTRAINT)
