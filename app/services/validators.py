@@ -1,5 +1,5 @@
 from collections.abc import Sequence, Set
-from decimal import ROUND_HALF_UP, Decimal
+from decimal import Decimal, localcontext
 
 import structlog
 
@@ -11,6 +11,7 @@ from app.core.exceptions import (
     NotFoundException,
     ValidationException,
 )
+from app.core.money import AMOUNT_PRECISION
 from app.models import (
     USABLE_CATEGORY_TYPES,
     Account,
@@ -207,6 +208,73 @@ async def validate_currency(
         raise NotAllowedActionException("Currency is not active", code=ErrorCode.INACTIVE, loc=loc)
 
     return existing_currency
+
+
+def currency_step(currency: Currency) -> Decimal:
+    """The smallest amount the currency has: 0.01 for two decimal places, 1 for none."""
+
+    return Decimal(1).scaleb(-currency.decimal_places)
+
+
+# An amount from the request, the currency it is in, and its body field path
+CurrencyAmount = tuple[Decimal, Currency, tuple[str | int, ...]]
+
+
+def decimal_places_detail(currency: Currency) -> str:
+    """Error text for an amount with more decimal places than its currency has.
+
+    The field is not named: the error loc already does that.
+    """
+    if currency.decimal_places == 0:
+        return f"{currency.code} amounts must be whole"
+
+    return f"{currency.code} amounts cannot have more than {currency.decimal_places} decimal places"
+
+
+def validate_decimal_places(amounts: Sequence[CurrencyAmount]) -> None:
+    """
+    Check that every amount fits the decimal places of its own currency.
+
+    The schema has already bounded each amount by the storage scale; this check
+    narrows it to the currency, which the schema does not know. One request may
+    carry amounts in two currencies (a transfer, a transaction settled on an
+    account in another currency): they are passed together, so the client learns
+    about every invalid amount from a single response.
+
+    Args:
+        amounts: Amounts with their currency and body field path
+
+    Raises:
+        ValidationException: One error per amount with more decimal places than its currency has
+    """
+    errors = [
+        FieldError(
+            loc=loc,
+            code=FieldErrorCode.DECIMAL_MAX_PLACES,
+            detail=decimal_places_detail(currency),
+        )
+        for amount, currency, loc in amounts
+        if amount != amount.quantize(currency_step(currency))
+    ]
+
+    if errors:
+        raise ValidationException(errors=errors)
+
+
+def amounts_with_splits(
+    amount: Decimal,
+    splits: Sequence[TransactionSplitCreate | TransactionTemplateSplitCreate] | None,
+    currency: Currency,
+) -> list[CurrencyAmount]:
+    """The amount of a transaction or template and of each split, all in its currency."""
+
+    return [
+        (amount, currency, ("amount",)),
+        *(
+            (split.amount, currency, ("splits", index, "amount"))
+            for index, split in enumerate(splits or ())
+        ),
+    ]
 
 
 async def validate_transaction(
@@ -441,22 +509,29 @@ def resolve_splits(
     amount: Decimal,
     settled_amount: Decimal,
     splits: list[TransactionSplitCreate],
+    *,
+    settled_currency: Currency,
 ) -> list[Decimal]:
-    """Distribute settled_amount across splits proportionally to their amount.
+    """Distribute settled_amount across splits in proportion to their amount.
 
-    Ratio is kept at full Decimal precision — rounding it first would push
-    error into every part, not just the last one.
-    Returns settled amounts in the same order as the input splits.
-    The last split takes the remainder so the parts add up exactly.
-    Assumes amount > 0 — the schema rejects splits on a zero-amount transaction.
+    Largest remainder method in account currency steps; ties go to the later split.
     """
-    ratio = settled_amount / amount
+    step = currency_step(settled_currency)
 
-    settled_amounts = [
-        (split.amount * ratio).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
-        for split in splits[:-1]
-    ]
+    # The product of two amounts needs 2 * AMOUNT_PRECISION digits to stay exact
+    with localcontext(prec=2 * AMOUNT_PRECISION):
+        divisor = amount * step
 
-    settled_amounts.append(settled_amount - sum(settled_amounts))
+        divisions = [divmod(split.amount * settled_amount, divisor) for split in splits]
+        steps = [whole_steps for whole_steps, _ in divisions]
 
-    return settled_amounts
+        missing_steps = int(settled_amount / step - sum(steps))
+        by_loss = sorted(
+            range(len(splits)),
+            key=lambda index: (divisions[index][1], index),
+            reverse=True,
+        )
+        for index in by_loss[:missing_steps]:
+            steps[index] += 1
+
+        return [whole_steps * step for whole_steps in steps]

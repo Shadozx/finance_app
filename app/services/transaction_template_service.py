@@ -97,8 +97,11 @@ class TransactionTemplateService:
                 self.category_repository, user_id, data.splits, expected_type=data.type
             )
 
-        await validators.validate_currency(
+        currency = await validators.validate_currency(
             self.currency_repository, data.currency_code, loc=("currency_code",)
+        )
+        validators.validate_decimal_places(
+            validators.amounts_with_splits(data.amount, data.splits, currency)
         )
 
         new_template = TransactionTemplate(
@@ -170,11 +173,14 @@ class TransactionTemplateService:
                 self.category_repository, user_id, data.splits, expected_type=data.type
             )
 
-        await validators.validate_currency(
+        currency = await validators.validate_currency(
             self.currency_repository,
             data.currency_code,
             allow_inactive=not currency_changed,
             loc=("currency_code",),
+        )
+        validators.validate_decimal_places(
+            validators.amounts_with_splits(data.amount, data.splits, currency)
         )
 
         existing_template.type = data.type

@@ -613,6 +613,15 @@ class TestGetUserAccounts:
 
 
 class TestUpdateAccount:
+    @pytest.fixture(autouse=True)
+    def account_currency(
+        self, currency_repo_mock: CurrencyRepository, existing_currency: Currency
+    ) -> Currency:
+        """The amount is checked against the account currency, which is read from the repository."""
+        currency_repo_mock.get_by_code.return_value = existing_currency
+
+        return existing_currency
+
     @pytest.fixture
     def data(self):
         return AccountUpdate(
@@ -988,6 +997,15 @@ class TestRestoreAccount:
 
 
 class TestReconcileAccount:
+    @pytest.fixture(autouse=True)
+    def account_currency(
+        self, currency_repo_mock: CurrencyRepository, existing_currency: Currency
+    ) -> Currency:
+        """The amount is checked against the account currency, which is read from the repository."""
+        currency_repo_mock.get_by_code.return_value = existing_currency
+
+        return existing_currency
+
     async def test_reconcile_account_positive_difference(
         self,
         account_service: AccountService,

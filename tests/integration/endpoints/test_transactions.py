@@ -10,8 +10,25 @@ from app.models import AccountType, CategoryType
 from app.schemas.pagination import MAX_RECORD_PAGE_SIZE
 from app.schemas.validators import MAX_DATE_RANGE_DAYS, MAX_SPLITS
 from tests.integration.endpoints.helpers import (
+    FRACTIONAL_WON,
+    FRACTIONAL_YEN,
+    FRACTIONAL_YEN_PARTS,
+    HALF_YEN_SPLIT_DOLLAR_PARTS,
+    HALF_YEN_SPLIT_DOLLARS,
+    HALF_YEN_SPLIT_SETTLED_YEN,
+    HALF_YEN_SPLIT_SETTLED_YEN_PARTS,
     MAX_AMOUNT_VALUE,
     OVER_MAX_AMOUNT_VALUE,
+    OVER_MAX_ID,
+    SPLIT_DOLLAR_PARTS,
+    SPLIT_DOLLARS,
+    SPLIT_SETTLED_YEN,
+    SPLIT_SETTLED_YEN_PARTS,
+    UNSCALED_WHOLE_YEN,
+    UNSCALED_WHOLE_YEN_PARTS,
+    WHOLE_WON,
+    WHOLE_YEN,
+    WHOLE_YEN_PARTS,
     account_payload,
     archive_category,
     assert_field_error,
@@ -708,6 +725,26 @@ class TestCreateTransaction:
         assert response.status_code == status.HTTP_404_NOT_FOUND
         assert_field_error(response, ErrorCode.NOT_FOUND, ["body", "account_id"])
 
+    async def test_create_transaction_with_account_id_over_max_fails(
+        self,
+        client: AsyncClient,
+        authenticated_user: AuthenticatedUser,
+        active_currency: CurrencyData,
+    ):
+        payload = transaction_payload(
+            currency_code=active_currency["code"],
+            account_id=OVER_MAX_ID,
+        )
+
+        response = await client.post(
+            API_TRANSACTIONS,
+            json=payload,
+            headers=authenticated_user["headers"],
+        )
+
+        assert response.status_code == status.HTTP_422_UNPROCESSABLE_CONTENT
+        assert_validation_error(response, ["body", "account_id"], FieldErrorCode.LESS_THAN_EQUAL)
+
     async def test_create_transaction_with_archived_account_fails(
         self,
         client: AsyncClient,
@@ -1396,6 +1433,233 @@ class TestCreateTransaction:
 
         account = (await client.get(f"/api/v1/accounts/{cash['id']}", headers=headers)).json()
         assert account["balance"] == f"-{CASH_EXPENSE}"
+
+    async def test_create_transaction_fractional_amount_in_whole_currency_rejected(
+        self,
+        client: AsyncClient,
+        authenticated_user: AuthenticatedUser,
+        yen_account: AccountData,
+    ):
+        payload = transaction_payload(
+            amount=FRACTIONAL_YEN,
+            currency_code=yen_account["currency_code"],
+            account_id=yen_account["id"],
+        )
+
+        response = await client.post(
+            API_TRANSACTIONS, json=payload, headers=authenticated_user["headers"]
+        )
+
+        assert response.status_code == status.HTTP_422_UNPROCESSABLE_CONTENT
+        assert_validation_error(response, ["body", "amount"], FieldErrorCode.DECIMAL_MAX_PLACES)
+
+    async def test_create_transaction_fractional_split_amounts_in_whole_currency_rejected(
+        self,
+        client: AsyncClient,
+        authenticated_user: AuthenticatedUser,
+        yen_account: AccountData,
+    ):
+        payload = transaction_payload(
+            amount=WHOLE_YEN,
+            currency_code=yen_account["currency_code"],
+            account_id=yen_account["id"],
+            category_id=None,
+            splits=[split_payload(amount=part) for part in FRACTIONAL_YEN_PARTS],
+        )
+
+        response = await client.post(
+            API_TRANSACTIONS, json=payload, headers=authenticated_user["headers"]
+        )
+
+        assert response.status_code == status.HTTP_422_UNPROCESSABLE_CONTENT
+        assert [(error["loc"], error["code"]) for error in response.json()["errors"]] == [
+            (["body", "splits", index, "amount"], FieldErrorCode.DECIMAL_MAX_PLACES)
+            for index in range(len(FRACTIONAL_YEN_PARTS))
+        ]
+
+    async def test_create_transaction_fractional_settled_amount_in_whole_currency_rejected(
+        self,
+        client: AsyncClient,
+        authenticated_user: AuthenticatedUser,
+        yen_account: AccountData,
+        active_currency: CurrencyData,
+    ):
+        payload = transaction_payload(
+            currency_code=active_currency["code"],
+            settled_amount=FRACTIONAL_YEN,
+            account_id=yen_account["id"],
+        )
+
+        response = await client.post(
+            API_TRANSACTIONS, json=payload, headers=authenticated_user["headers"]
+        )
+
+        assert response.status_code == status.HTTP_422_UNPROCESSABLE_CONTENT
+        assert_validation_error(
+            response, ["body", "settled_amount"], FieldErrorCode.DECIMAL_MAX_PLACES
+        )
+
+    async def test_create_transaction_whole_amount_in_whole_currency_allowed(
+        self,
+        client: AsyncClient,
+        authenticated_user: AuthenticatedUser,
+        yen_account: AccountData,
+    ):
+        payload = transaction_payload(
+            amount=WHOLE_YEN,
+            currency_code=yen_account["currency_code"],
+            account_id=yen_account["id"],
+        )
+
+        response = await client.post(
+            API_TRANSACTIONS, json=payload, headers=authenticated_user["headers"]
+        )
+
+        assert response.status_code == status.HTTP_201_CREATED
+        assert response.json()["amount"] == WHOLE_YEN
+        assert response.json()["settled_amount"] == WHOLE_YEN
+
+    async def test_create_transaction_whole_settled_amount_in_whole_currency_allowed(
+        self,
+        client: AsyncClient,
+        authenticated_user: AuthenticatedUser,
+        yen_account: AccountData,
+        active_currency: CurrencyData,
+    ):
+        payload = transaction_payload(
+            currency_code=active_currency["code"],
+            settled_amount=WHOLE_YEN,
+            account_id=yen_account["id"],
+        )
+
+        response = await client.post(
+            API_TRANSACTIONS, json=payload, headers=authenticated_user["headers"]
+        )
+
+        assert response.status_code == status.HTTP_201_CREATED
+        assert response.json()["settled_amount"] == WHOLE_YEN
+
+    async def test_create_transaction_unscaled_whole_amount_returned_at_storage_scale(
+        self,
+        client: AsyncClient,
+        authenticated_user: AuthenticatedUser,
+        yen_account: AccountData,
+    ):
+        payload = transaction_payload(
+            amount=UNSCALED_WHOLE_YEN,
+            currency_code=yen_account["currency_code"],
+            account_id=yen_account["id"],
+        )
+
+        response = await client.post(
+            API_TRANSACTIONS, json=payload, headers=authenticated_user["headers"]
+        )
+
+        assert response.status_code == status.HTTP_201_CREATED
+        assert response.json()["amount"] == WHOLE_YEN
+        assert response.json()["settled_amount"] == WHOLE_YEN
+
+    async def test_create_transaction_unscaled_whole_split_amounts_returned_at_storage_scale(
+        self,
+        client: AsyncClient,
+        authenticated_user: AuthenticatedUser,
+        yen_account: AccountData,
+        created_category: CategoryData,
+    ):
+        payload = transaction_payload(
+            amount=UNSCALED_WHOLE_YEN,
+            currency_code=yen_account["currency_code"],
+            account_id=yen_account["id"],
+            splits=[
+                split_payload(created_category["id"], part) for part in UNSCALED_WHOLE_YEN_PARTS
+            ],
+        )
+
+        response = await client.post(
+            API_TRANSACTIONS, json=payload, headers=authenticated_user["headers"]
+        )
+
+        assert response.status_code == status.HTTP_201_CREATED
+        assert [split["amount"] for split in response.json()["splits"]] == WHOLE_YEN_PARTS
+
+    async def test_create_transaction_splits_settled_in_whole_currency_are_whole(
+        self,
+        client: AsyncClient,
+        authenticated_user: AuthenticatedUser,
+        yen_account: AccountData,
+        active_currency: CurrencyData,
+        created_category: CategoryData,
+    ):
+        """Settled parts round to the step of the account currency, not the receipt one."""
+        payload = transaction_payload(
+            amount=SPLIT_DOLLARS,
+            currency_code=active_currency["code"],
+            settled_amount=SPLIT_SETTLED_YEN,
+            account_id=yen_account["id"],
+            splits=[split_payload(created_category["id"], part) for part in SPLIT_DOLLAR_PARTS],
+        )
+
+        response = await client.post(
+            API_TRANSACTIONS, json=payload, headers=authenticated_user["headers"]
+        )
+
+        assert response.status_code == status.HTTP_201_CREATED
+        assert [
+            split["settled_amount"] for split in response.json()["splits"]
+        ] == SPLIT_SETTLED_YEN_PARTS
+
+    async def test_create_transaction_splits_below_settled_step_settle_as_zero(
+        self,
+        client: AsyncClient,
+        authenticated_user: AuthenticatedUser,
+        yen_account: AccountData,
+        active_currency: CurrencyData,
+        created_category: CategoryData,
+    ):
+        """Parts worth less than a yen each still settle within the charged amount: the whole
+        yen go to some parts and the rest settle as zero, none goes below zero."""
+        payload = transaction_payload(
+            amount=HALF_YEN_SPLIT_DOLLARS,
+            currency_code=active_currency["code"],
+            settled_amount=HALF_YEN_SPLIT_SETTLED_YEN,
+            account_id=yen_account["id"],
+            splits=[
+                split_payload(created_category["id"], part) for part in HALF_YEN_SPLIT_DOLLAR_PARTS
+            ],
+        )
+
+        response = await client.post(
+            API_TRANSACTIONS, json=payload, headers=authenticated_user["headers"]
+        )
+
+        assert response.status_code == status.HTTP_201_CREATED
+        assert [
+            split["settled_amount"] for split in response.json()["splits"]
+        ] == HALF_YEN_SPLIT_SETTLED_YEN_PARTS
+
+    async def test_create_transaction_fractional_amounts_in_two_currencies_rejected(
+        self,
+        client: AsyncClient,
+        authenticated_user: AuthenticatedUser,
+        yen_currency: CurrencyData,
+        won_account: AccountData,
+    ):
+        payload = transaction_payload(
+            amount=FRACTIONAL_YEN,
+            currency_code=yen_currency["code"],
+            settled_amount=FRACTIONAL_WON,
+            account_id=won_account["id"],
+        )
+
+        response = await client.post(
+            API_TRANSACTIONS, json=payload, headers=authenticated_user["headers"]
+        )
+
+        assert response.status_code == status.HTTP_422_UNPROCESSABLE_CONTENT
+        assert [(error["loc"], error["code"]) for error in response.json()["errors"]] == [
+            (["body", "amount"], FieldErrorCode.DECIMAL_MAX_PLACES),
+            (["body", "settled_amount"], FieldErrorCode.DECIMAL_MAX_PLACES),
+        ]
 
 
 class TestGetTransactions:
@@ -2252,6 +2516,20 @@ class TestGetTransactionsFilters:
         field_name = next(iter(params))
         assert response.json()["errors"][0]["loc"] == ["query", field_name]
 
+    async def test_get_transactions_account_id_over_max_fails(
+        self,
+        client: AsyncClient,
+        authenticated_user: AuthenticatedUser,
+    ):
+        response = await client.get(
+            API_TRANSACTIONS,
+            params={"account_id": OVER_MAX_ID},
+            headers=authenticated_user["headers"],
+        )
+
+        assert response.status_code == status.HTTP_422_UNPROCESSABLE_CONTENT
+        assert_validation_error(response, ["query", "account_id"], FieldErrorCode.LESS_THAN_EQUAL)
+
     async def test_get_transactions_filter_by_category_includes_subcategories(
         self,
         client: AsyncClient,
@@ -2683,6 +2961,21 @@ class TestGetTransactionById:
 
         assert response.status_code == status.HTTP_404_NOT_FOUND
         assert "detail" in response.json()
+
+    async def test_get_transaction_id_over_max_fails(
+        self,
+        client: AsyncClient,
+        authenticated_user: AuthenticatedUser,
+    ):
+        response = await client.get(
+            f"{API_TRANSACTIONS}/{OVER_MAX_ID}",
+            headers=authenticated_user["headers"],
+        )
+
+        assert response.status_code == status.HTTP_422_UNPROCESSABLE_CONTENT
+        assert_validation_error(
+            response, ["path", "transaction_id"], FieldErrorCode.LESS_THAN_EQUAL
+        )
 
     async def test_get_transaction_regular_without_counterpart(
         self,
@@ -3928,6 +4221,167 @@ class TestUpdateTransaction:
 
         assert response.status_code == status.HTTP_401_UNAUTHORIZED
         assert "detail" in response.json()
+
+    async def test_update_transaction_fractional_amount_in_whole_currency_rejected(
+        self,
+        client: AsyncClient,
+        authenticated_user: AuthenticatedUser,
+        yen_account: AccountData,
+    ):
+        headers = authenticated_user["headers"]
+        payload = transaction_payload(
+            amount=WHOLE_YEN,
+            currency_code=yen_account["currency_code"],
+            account_id=yen_account["id"],
+        )
+        created = await create_transaction(client, payload, headers)
+        payload["amount"] = FRACTIONAL_YEN
+
+        response = await client.put(
+            f"{API_TRANSACTIONS}/{created['id']}", json=payload, headers=headers
+        )
+
+        assert response.status_code == status.HTTP_422_UNPROCESSABLE_CONTENT
+        assert_validation_error(response, ["body", "amount"], FieldErrorCode.DECIMAL_MAX_PLACES)
+
+    async def test_update_transaction_fractional_split_amounts_in_whole_currency_rejected(
+        self,
+        client: AsyncClient,
+        authenticated_user: AuthenticatedUser,
+        yen_account: AccountData,
+    ):
+        headers = authenticated_user["headers"]
+        payload = transaction_payload(
+            amount=WHOLE_YEN,
+            currency_code=yen_account["currency_code"],
+            account_id=yen_account["id"],
+            category_id=None,
+        )
+        created = await create_transaction(client, payload, headers)
+        payload["splits"] = [split_payload(amount=part) for part in FRACTIONAL_YEN_PARTS]
+
+        response = await client.put(
+            f"{API_TRANSACTIONS}/{created['id']}", json=payload, headers=headers
+        )
+
+        assert response.status_code == status.HTTP_422_UNPROCESSABLE_CONTENT
+        assert [(error["loc"], error["code"]) for error in response.json()["errors"]] == [
+            (["body", "splits", index, "amount"], FieldErrorCode.DECIMAL_MAX_PLACES)
+            for index in range(len(FRACTIONAL_YEN_PARTS))
+        ]
+
+    async def test_update_transaction_fractional_settled_amount_in_whole_currency_rejected(
+        self,
+        client: AsyncClient,
+        authenticated_user: AuthenticatedUser,
+        yen_account: AccountData,
+        active_currency: CurrencyData,
+    ):
+        headers = authenticated_user["headers"]
+        payload = transaction_payload(
+            currency_code=active_currency["code"],
+            settled_amount=WHOLE_YEN,
+            account_id=yen_account["id"],
+        )
+        created = await create_transaction(client, payload, headers)
+        payload["settled_amount"] = FRACTIONAL_YEN
+
+        response = await client.put(
+            f"{API_TRANSACTIONS}/{created['id']}", json=payload, headers=headers
+        )
+
+        assert response.status_code == status.HTTP_422_UNPROCESSABLE_CONTENT
+        assert_validation_error(
+            response, ["body", "settled_amount"], FieldErrorCode.DECIMAL_MAX_PLACES
+        )
+
+    async def test_update_transaction_whole_amount_in_whole_currency_allowed(
+        self,
+        client: AsyncClient,
+        authenticated_user: AuthenticatedUser,
+        yen_account: AccountData,
+        active_currency: CurrencyData,
+    ):
+        headers = authenticated_user["headers"]
+        payload = transaction_payload(
+            currency_code=active_currency["code"],
+            settled_amount=WHOLE_YEN,
+            account_id=yen_account["id"],
+        )
+        created = await create_transaction(client, payload, headers)
+        update_payload = transaction_payload(
+            amount=WHOLE_YEN,
+            currency_code=yen_account["currency_code"],
+            account_id=yen_account["id"],
+        )
+
+        response = await client.put(
+            f"{API_TRANSACTIONS}/{created['id']}", json=update_payload, headers=headers
+        )
+
+        assert response.status_code == status.HTTP_200_OK
+        assert response.json()["amount"] == WHOLE_YEN
+        assert response.json()["currency_code"] == yen_account["currency_code"]
+
+    async def test_update_transaction_splits_settled_in_whole_currency_are_whole(
+        self,
+        client: AsyncClient,
+        authenticated_user: AuthenticatedUser,
+        yen_account: AccountData,
+        active_currency: CurrencyData,
+        created_category: CategoryData,
+    ):
+        """Settled parts round to the step of the account currency, not the receipt one."""
+        headers = authenticated_user["headers"]
+        payload = transaction_payload(
+            amount=SPLIT_DOLLARS,
+            currency_code=active_currency["code"],
+            settled_amount=SPLIT_SETTLED_YEN,
+            account_id=yen_account["id"],
+            category_id=created_category["id"],
+        )
+        created = await create_transaction(client, payload, headers)
+        payload["category_id"] = None
+        payload["splits"] = [
+            split_payload(created_category["id"], part) for part in SPLIT_DOLLAR_PARTS
+        ]
+
+        response = await client.put(
+            f"{API_TRANSACTIONS}/{created['id']}", json=payload, headers=headers
+        )
+
+        assert response.status_code == status.HTTP_200_OK
+        assert [
+            split["settled_amount"] for split in response.json()["splits"]
+        ] == SPLIT_SETTLED_YEN_PARTS
+
+    async def test_update_transaction_fractional_amounts_in_two_currencies_rejected(
+        self,
+        client: AsyncClient,
+        authenticated_user: AuthenticatedUser,
+        yen_currency: CurrencyData,
+        won_account: AccountData,
+    ):
+        headers = authenticated_user["headers"]
+        payload = transaction_payload(
+            amount=WHOLE_YEN,
+            currency_code=yen_currency["code"],
+            settled_amount=WHOLE_WON,
+            account_id=won_account["id"],
+        )
+        created = await create_transaction(client, payload, headers)
+        payload["amount"] = FRACTIONAL_YEN
+        payload["settled_amount"] = FRACTIONAL_WON
+
+        response = await client.put(
+            f"{API_TRANSACTIONS}/{created['id']}", json=payload, headers=headers
+        )
+
+        assert response.status_code == status.HTTP_422_UNPROCESSABLE_CONTENT
+        assert [(error["loc"], error["code"]) for error in response.json()["errors"]] == [
+            (["body", "amount"], FieldErrorCode.DECIMAL_MAX_PLACES),
+            (["body", "settled_amount"], FieldErrorCode.DECIMAL_MAX_PLACES),
+        ]
 
 
 class TestDeleteTransaction:

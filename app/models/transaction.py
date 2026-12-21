@@ -8,13 +8,12 @@ from sqlalchemy import (
     Enum,
     ForeignKey,
     Index,
-    Numeric,
     String,
     Uuid,
 )
 from sqlalchemy.orm import Mapped, mapped_column, validates
 
-from app.core import Base
+from app.core import AMOUNT_TYPE, Base
 from app.models.enums import TransactionKind, TransactionType
 from app.models.mixins import TimestampMixin
 
@@ -28,11 +27,11 @@ class Transaction(Base, TimestampMixin):
 
     kind: Mapped[TransactionKind] = mapped_column(Enum(TransactionKind))
 
-    amount: Mapped[Decimal] = mapped_column(Numeric(15, 2))
+    amount: Mapped[Decimal] = mapped_column(AMOUNT_TYPE)
 
     currency_code: Mapped[str] = mapped_column(ForeignKey("currencies.code"))
 
-    settled_amount: Mapped[Decimal] = mapped_column(Numeric(15, 2))
+    settled_amount: Mapped[Decimal] = mapped_column(AMOUNT_TYPE)
 
     settled_currency_code: Mapped[str] = mapped_column(ForeignKey("currencies.code"))
 

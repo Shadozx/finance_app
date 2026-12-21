@@ -9,8 +9,15 @@ from app.models import CategoryType
 from app.schemas.pagination import MAX_PAGE_OFFSET
 from app.schemas.validators import MAX_SPLITS
 from tests.integration.endpoints.helpers import (
+    FRACTIONAL_YEN,
+    FRACTIONAL_YEN_PARTS,
     MAX_AMOUNT_VALUE,
     OVER_MAX_AMOUNT_VALUE,
+    OVER_MAX_ID,
+    UNSCALED_WHOLE_YEN,
+    UNSCALED_WHOLE_YEN_PARTS,
+    WHOLE_YEN,
+    WHOLE_YEN_PARTS,
     archive_category,
     assert_field_error,
     assert_validation_error,
@@ -810,6 +817,99 @@ class TestCreateTransactionTemplate:
 
         assert "detail" in response.json()
 
+    async def test_create_template_fractional_amount_in_whole_currency_rejected(
+        self,
+        client: AsyncClient,
+        authenticated_user: AuthenticatedUser,
+        yen_currency: CurrencyData,
+    ):
+        payload = transaction_template_payload(
+            amount=FRACTIONAL_YEN, currency_code=yen_currency["code"]
+        )
+
+        response = await client.post(
+            API_TRANSACTION_TEMPLATES, json=payload, headers=authenticated_user["headers"]
+        )
+
+        assert response.status_code == status.HTTP_422_UNPROCESSABLE_CONTENT
+        assert_validation_error(response, ["body", "amount"], FieldErrorCode.DECIMAL_MAX_PLACES)
+
+    async def test_create_template_fractional_split_amounts_in_whole_currency_rejected(
+        self,
+        client: AsyncClient,
+        authenticated_user: AuthenticatedUser,
+        yen_currency: CurrencyData,
+    ):
+        payload = transaction_template_payload(
+            amount=WHOLE_YEN,
+            currency_code=yen_currency["code"],
+            splits=[split_payload(amount=part) for part in FRACTIONAL_YEN_PARTS],
+        )
+
+        response = await client.post(
+            API_TRANSACTION_TEMPLATES, json=payload, headers=authenticated_user["headers"]
+        )
+
+        assert response.status_code == status.HTTP_422_UNPROCESSABLE_CONTENT
+        assert [(error["loc"], error["code"]) for error in response.json()["errors"]] == [
+            (["body", "splits", index, "amount"], FieldErrorCode.DECIMAL_MAX_PLACES)
+            for index in range(len(FRACTIONAL_YEN_PARTS))
+        ]
+
+    async def test_create_template_whole_amount_in_whole_currency_allowed(
+        self,
+        client: AsyncClient,
+        authenticated_user: AuthenticatedUser,
+        yen_currency: CurrencyData,
+    ):
+        payload = transaction_template_payload(amount=WHOLE_YEN, currency_code=yen_currency["code"])
+
+        response = await client.post(
+            API_TRANSACTION_TEMPLATES, json=payload, headers=authenticated_user["headers"]
+        )
+
+        assert response.status_code == status.HTTP_201_CREATED
+        assert response.json()["amount"] == WHOLE_YEN
+
+    async def test_create_template_unscaled_whole_amount_returned_at_storage_scale(
+        self,
+        client: AsyncClient,
+        authenticated_user: AuthenticatedUser,
+        yen_currency: CurrencyData,
+    ):
+        payload = transaction_template_payload(
+            amount=UNSCALED_WHOLE_YEN, currency_code=yen_currency["code"]
+        )
+
+        response = await client.post(
+            API_TRANSACTION_TEMPLATES, json=payload, headers=authenticated_user["headers"]
+        )
+
+        assert response.status_code == status.HTTP_201_CREATED
+        assert response.json()["amount"] == WHOLE_YEN
+
+    async def test_create_template_unscaled_whole_split_amounts_returned_at_storage_scale(
+        self,
+        client: AsyncClient,
+        authenticated_user: AuthenticatedUser,
+        yen_currency: CurrencyData,
+        created_category: CategoryData,
+    ):
+        payload = transaction_template_payload(
+            amount=UNSCALED_WHOLE_YEN,
+            currency_code=yen_currency["code"],
+            splits=[
+                split_payload(created_category["id"], part) for part in UNSCALED_WHOLE_YEN_PARTS
+            ],
+        )
+
+        response = await client.post(
+            API_TRANSACTION_TEMPLATES, json=payload, headers=authenticated_user["headers"]
+        )
+
+        assert response.status_code == status.HTTP_201_CREATED
+        assert [split["amount"] for split in response.json()["splits"]] == WHOLE_YEN_PARTS
+
 
 class TestGetTransactionTemplates:
     async def test_get_templates_empty(
@@ -1262,6 +1362,21 @@ class TestGetTransactionTemplateById:
         assert response.status_code == status.HTTP_404_NOT_FOUND
 
         assert "detail" in response.json()
+
+    async def test_get_template_by_id_over_max_rejected(
+        self,
+        client: AsyncClient,
+        authenticated_user: AuthenticatedUser,
+    ):
+        response = await client.get(
+            f"{API_TRANSACTION_TEMPLATES}/{OVER_MAX_ID}",
+            headers=authenticated_user["headers"],
+        )
+
+        assert response.status_code == status.HTTP_422_UNPROCESSABLE_CONTENT
+        assert_validation_error(
+            response, ["path", "transaction_template_id"], FieldErrorCode.LESS_THAN_EQUAL
+        )
 
     async def test_get_template_by_id_other_user_not_found(
         self,
@@ -2132,6 +2247,76 @@ class TestUpdateTransactionTemplate:
         assert response.status_code == status.HTTP_401_UNAUTHORIZED
 
         assert "detail" in response.json()
+
+    async def test_update_template_fractional_amount_in_whole_currency_rejected(
+        self,
+        client: AsyncClient,
+        authenticated_user: AuthenticatedUser,
+        created_transaction_template: TransactionTemplateData,
+        yen_currency: CurrencyData,
+    ):
+        payload = transaction_template_payload(
+            name=created_transaction_template["name"],
+            amount=FRACTIONAL_YEN,
+            currency_code=yen_currency["code"],
+        )
+
+        response = await client.put(
+            f"{API_TRANSACTION_TEMPLATES}/{created_transaction_template['id']}",
+            json=payload,
+            headers=authenticated_user["headers"],
+        )
+
+        assert response.status_code == status.HTTP_422_UNPROCESSABLE_CONTENT
+        assert_validation_error(response, ["body", "amount"], FieldErrorCode.DECIMAL_MAX_PLACES)
+
+    async def test_update_template_fractional_split_amounts_in_whole_currency_rejected(
+        self,
+        client: AsyncClient,
+        authenticated_user: AuthenticatedUser,
+        created_transaction_template: TransactionTemplateData,
+        yen_currency: CurrencyData,
+    ):
+        payload = transaction_template_payload(
+            name=created_transaction_template["name"],
+            amount=WHOLE_YEN,
+            currency_code=yen_currency["code"],
+            splits=[split_payload(amount=part) for part in FRACTIONAL_YEN_PARTS],
+        )
+
+        response = await client.put(
+            f"{API_TRANSACTION_TEMPLATES}/{created_transaction_template['id']}",
+            json=payload,
+            headers=authenticated_user["headers"],
+        )
+
+        assert response.status_code == status.HTTP_422_UNPROCESSABLE_CONTENT
+        assert [(error["loc"], error["code"]) for error in response.json()["errors"]] == [
+            (["body", "splits", index, "amount"], FieldErrorCode.DECIMAL_MAX_PLACES)
+            for index in range(len(FRACTIONAL_YEN_PARTS))
+        ]
+
+    async def test_update_template_whole_amount_in_whole_currency_allowed(
+        self,
+        client: AsyncClient,
+        authenticated_user: AuthenticatedUser,
+        created_transaction_template: TransactionTemplateData,
+        yen_currency: CurrencyData,
+    ):
+        payload = transaction_template_payload(
+            name=created_transaction_template["name"],
+            amount=WHOLE_YEN,
+            currency_code=yen_currency["code"],
+        )
+
+        response = await client.put(
+            f"{API_TRANSACTION_TEMPLATES}/{created_transaction_template['id']}",
+            json=payload,
+            headers=authenticated_user["headers"],
+        )
+
+        assert response.status_code == status.HTTP_200_OK
+        assert response.json()["amount"] == WHOLE_YEN
 
 
 class TestDeleteTransactionTemplate:

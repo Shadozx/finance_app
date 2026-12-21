@@ -4,12 +4,11 @@ from sqlalchemy import (
     CheckConstraint,
     ForeignKey,
     Index,
-    Numeric,
     String,
 )
 from sqlalchemy.orm import Mapped, mapped_column, validates
 
-from app.core import Base
+from app.core import AMOUNT_TYPE, Base
 from app.models.mixins import TimestampMixin
 
 
@@ -24,9 +23,9 @@ class TransactionSplit(Base, TimestampMixin):
         ForeignKey("categories.id", ondelete="SET NULL")
     )
 
-    amount: Mapped[Decimal] = mapped_column(Numeric(15, 2))
+    amount: Mapped[Decimal] = mapped_column(AMOUNT_TYPE)
 
-    settled_amount: Mapped[Decimal] = mapped_column(Numeric(15, 2))
+    settled_amount: Mapped[Decimal] = mapped_column(AMOUNT_TYPE)
 
     description: Mapped[str | None] = mapped_column(String(1024))
 

@@ -10,8 +10,12 @@ from app.core.error_codes import ErrorCode, FieldErrorCode
 from app.models import Category, CategoryType
 from app.schemas.pagination import MAX_PAGE_OFFSET
 from tests.integration.endpoints.helpers import (
+    FRACTIONAL_YEN,
     MAX_AMOUNT_VALUE,
     OVER_MAX_AMOUNT_VALUE,
+    OVER_MAX_ID,
+    UNSCALED_WHOLE_YEN,
+    WHOLE_YEN,
     archive_category,
     assert_field_error,
     assert_validation_error,
@@ -479,6 +483,66 @@ class TestCreateBudget:
     ):
         response = await client.post(API_BUDGETS, json=budget_payload())
         assert response.status_code == status.HTTP_401_UNAUTHORIZED
+
+    async def test_create_budget_fractional_amount_in_whole_currency_rejected(
+        self,
+        client: AsyncClient,
+        authenticated_user: AuthenticatedUser,
+        yen_currency: CurrencyData,
+        created_category: CategoryData,
+    ):
+        payload = budget_payload(
+            amount=FRACTIONAL_YEN,
+            currency_code=yen_currency["code"],
+            category_id=created_category["id"],
+        )
+
+        response = await client.post(
+            API_BUDGETS, json=payload, headers=authenticated_user["headers"]
+        )
+
+        assert response.status_code == status.HTTP_422_UNPROCESSABLE_CONTENT
+        assert_validation_error(response, ["body", "amount"], FieldErrorCode.DECIMAL_MAX_PLACES)
+
+    async def test_create_budget_whole_amount_in_whole_currency_allowed(
+        self,
+        client: AsyncClient,
+        authenticated_user: AuthenticatedUser,
+        yen_currency: CurrencyData,
+        created_category: CategoryData,
+    ):
+        payload = budget_payload(
+            amount=WHOLE_YEN,
+            currency_code=yen_currency["code"],
+            category_id=created_category["id"],
+        )
+
+        response = await client.post(
+            API_BUDGETS, json=payload, headers=authenticated_user["headers"]
+        )
+
+        assert response.status_code == status.HTTP_201_CREATED
+        assert response.json()["amount"] == WHOLE_YEN
+
+    async def test_create_budget_unscaled_whole_amount_returned_at_storage_scale(
+        self,
+        client: AsyncClient,
+        authenticated_user: AuthenticatedUser,
+        yen_currency: CurrencyData,
+        created_category: CategoryData,
+    ):
+        payload = budget_payload(
+            amount=UNSCALED_WHOLE_YEN,
+            currency_code=yen_currency["code"],
+            category_id=created_category["id"],
+        )
+
+        response = await client.post(
+            API_BUDGETS, json=payload, headers=authenticated_user["headers"]
+        )
+
+        assert response.status_code == status.HTTP_201_CREATED
+        assert response.json()["amount"] == WHOLE_YEN
 
 
 class TestGetBudgets:
@@ -1065,6 +1129,17 @@ class TestGetBudgetById:
         )
         assert response.status_code == status.HTTP_404_NOT_FOUND
 
+    async def test_get_budget_id_over_max_rejected(
+        self,
+        client: AsyncClient,
+        authenticated_user: AuthenticatedUser,
+    ):
+        response = await client.get(
+            f"{API_BUDGETS}/{OVER_MAX_ID}", headers=authenticated_user["headers"]
+        )
+        assert response.status_code == status.HTTP_422_UNPROCESSABLE_CONTENT
+        assert_validation_error(response, ["path", "budget_id"], FieldErrorCode.LESS_THAN_EQUAL)
+
     async def test_get_budget_other_user_not_found(
         self,
         client: AsyncClient,
@@ -1414,6 +1489,50 @@ class TestUpdateBudget:
 
         assert response.status_code == status.HTTP_401_UNAUTHORIZED
         assert "detail" in response.json()
+
+    async def test_update_budget_fractional_amount_in_whole_currency_rejected(
+        self,
+        client: AsyncClient,
+        authenticated_user: AuthenticatedUser,
+        created_budget: BudgetData,
+        yen_currency: CurrencyData,
+    ):
+        payload = budget_payload(
+            amount=FRACTIONAL_YEN,
+            currency_code=yen_currency["code"],
+            category_id=created_budget["category_id"],
+        )
+
+        response = await client.put(
+            f"{API_BUDGETS}/{created_budget['id']}",
+            json=payload,
+            headers=authenticated_user["headers"],
+        )
+
+        assert response.status_code == status.HTTP_422_UNPROCESSABLE_CONTENT
+        assert_validation_error(response, ["body", "amount"], FieldErrorCode.DECIMAL_MAX_PLACES)
+
+    async def test_update_budget_whole_amount_in_whole_currency_allowed(
+        self,
+        client: AsyncClient,
+        authenticated_user: AuthenticatedUser,
+        created_budget: BudgetData,
+        yen_currency: CurrencyData,
+    ):
+        payload = budget_payload(
+            amount=WHOLE_YEN,
+            currency_code=yen_currency["code"],
+            category_id=created_budget["category_id"],
+        )
+
+        response = await client.put(
+            f"{API_BUDGETS}/{created_budget['id']}",
+            json=payload,
+            headers=authenticated_user["headers"],
+        )
+
+        assert response.status_code == status.HTTP_200_OK
+        assert response.json()["amount"] == WHOLE_YEN
 
 
 class TestDeleteBudget:

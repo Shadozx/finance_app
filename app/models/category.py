@@ -6,6 +6,7 @@ from sqlalchemy import (
     DateTime,
     Enum,
     ForeignKey,
+    ForeignKeyConstraint,
     Index,
     String,
     UniqueConstraint,
@@ -35,15 +36,19 @@ class Category(Base, TimestampMixin):
 
     archived_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
-    # No ondelete: the default NO ACTION. A category row is deleted only by the cascade from its
-    # user, one DELETE that removes parents and subcategories together, and a parent that is still
-    # referenced is a bug to surface, not a thing to cascade or null out. Deleting a user with a
-    # parent and its subcategory is covered by a repository test.
-    # No relationship either: lazy loading it in async code raises MissingGreenlet.
-    parent_id: Mapped[int | None] = mapped_column(ForeignKey("categories.id"))
+    # Composite key with user_id: the parent belongs to the same user.
+    # No ondelete: categories are deleted only by the cascade from their user.
+    # No relationship: lazy loading it in async code raises MissingGreenlet.
+    parent_id: Mapped[int | None] = mapped_column()
 
     __table_args__ = (
         UniqueConstraint("user_id", "name", name="uq_user_category_name"),
+        UniqueConstraint("user_id", "id", name="uq_user_category_id"),
+        ForeignKeyConstraint(
+            ["user_id", "parent_id"],
+            ["categories.user_id", "categories.id"],
+            name="fk_user_category_parent",
+        ),
         CheckConstraint("parent_id <> id", name="check_category_not_own_parent"),
         Index("ix_categories_user_id", "user_id"),
         Index("ix_categories_parent_id", "parent_id"),

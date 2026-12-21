@@ -8,6 +8,8 @@ from tests.integration.endpoints.helpers import assert_validation_error
 from tests.integration.endpoints.types import CurrencyData
 
 API_GET_CURRENCIES = "/api/v1/currencies"
+# Removed from the currency: the code alone names it, the client takes the symbol from its platform
+SYMBOL_FIELD = "symbol"
 
 
 class TestGetCurrencies:
@@ -113,6 +115,39 @@ class TestGetCurrencies:
         assert response.status_code == status.HTTP_422_UNPROCESSABLE_CONTENT
         assert_validation_error(response, ["query", "offset"], code)
 
+    async def test_get_currencies_returns_decimal_places(
+        self,
+        client: AsyncClient,
+        active_currency: CurrencyData,
+        yen_currency: CurrencyData,
+    ):
+        response = await client.get(API_GET_CURRENCIES)
+
+        assert response.status_code == status.HTTP_200_OK
+
+        decimal_places = {
+            currency["code"]: currency["decimal_places"] for currency in response.json()["items"]
+        }
+
+        assert decimal_places == {
+            active_currency["code"]: active_currency["decimal_places"],
+            yen_currency["code"]: yen_currency["decimal_places"],
+        }
+
+    async def test_get_currencies_returns_no_symbol(
+        self,
+        client: AsyncClient,
+        active_currency: CurrencyData,
+    ):
+        response = await client.get(API_GET_CURRENCIES)
+
+        assert response.status_code == status.HTTP_200_OK
+
+        items = response.json()["items"]
+
+        assert items
+        assert all(SYMBOL_FIELD not in currency for currency in items)
+
 
 class TestGetCurrencyByCode:
     async def test_get_currency_by_code_success(
@@ -128,7 +163,6 @@ class TestGetCurrencyByCode:
 
         assert body["code"] == active_currency["code"]
         assert body["name"] == active_currency["name"]
-        assert body["symbol"] == active_currency["symbol"]
         assert body["is_active"] == active_currency["is_active"]
 
     async def test_get_currency_by_code_lowercase_normalized(
@@ -144,7 +178,6 @@ class TestGetCurrencyByCode:
 
         assert body["code"] == active_currency["code"]
         assert body["name"] == active_currency["name"]
-        assert body["symbol"] == active_currency["symbol"]
         assert body["is_active"] == active_currency["is_active"]
 
     async def test_get_currency_by_code_unknown(
@@ -170,5 +203,24 @@ class TestGetCurrencyByCode:
 
         assert body["code"] == inactive_currency["code"]
         assert body["name"] == inactive_currency["name"]
-        assert body["symbol"] == inactive_currency["symbol"]
         assert body["is_active"] == inactive_currency["is_active"]
+
+    async def test_get_currency_by_code_returns_decimal_places(
+        self,
+        client: AsyncClient,
+        yen_currency: CurrencyData,
+    ):
+        response = await client.get(f"{API_GET_CURRENCIES}/{yen_currency['code']}")
+
+        assert response.status_code == status.HTTP_200_OK
+        assert response.json()["decimal_places"] == yen_currency["decimal_places"]
+
+    async def test_get_currency_by_code_returns_no_symbol(
+        self,
+        client: AsyncClient,
+        active_currency: CurrencyData,
+    ):
+        response = await client.get(f"{API_GET_CURRENCIES}/{active_currency['code']}")
+
+        assert response.status_code == status.HTTP_200_OK
+        assert SYMBOL_FIELD not in response.json()

@@ -10,6 +10,7 @@ from app.schemas import (
     TransactionTemplateUpdate,
 )
 from app.schemas.pagination import MAX_PAGE_OFFSET
+from app.schemas.validators import RecordId
 from app.services import TransactionTemplateService
 
 router = APIRouter(prefix="/transactions/templates", tags=["transaction templates"])
@@ -44,7 +45,7 @@ async def get_user_transaction_templates(
 
 @router.get("/{transaction_template_id}", response_model=TransactionTemplateResponse)
 async def get_transaction_template(
-    transaction_template_id: int,
+    transaction_template_id: RecordId,
     current_user: User = Depends(get_current_user),
     transaction_template_service: TransactionTemplateService = Depends(
         get_transaction_template_service
@@ -58,7 +59,7 @@ async def get_transaction_template(
     response_model=TransactionTemplateResponse,
 )
 async def update_transaction_template(
-    transaction_template_id: int,
+    transaction_template_id: RecordId,
     data: TransactionTemplateUpdate,
     current_user: User = Depends(get_current_user),
     transaction_template_service: TransactionTemplateService = Depends(
@@ -75,7 +76,7 @@ async def update_transaction_template(
     status_code=status.HTTP_204_NO_CONTENT,
 )
 async def delete_transaction_template(
-    transaction_template_id: int,
+    transaction_template_id: RecordId,
     current_user: User = Depends(get_current_user),
     transaction_template_service: TransactionTemplateService = Depends(
         get_transaction_template_service

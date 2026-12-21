@@ -4,14 +4,15 @@ from uuid import UUID
 
 from pydantic import BaseModel, Field, ValidationInfo, field_serializer, field_validator
 
+from app.core import AMOUNT_STEP
 from app.core.error_codes import FieldErrorCode
-from app.schemas.validators import MAX_DESCRIPTION_LENGTH, amount_validator, field_error
+from app.schemas.validators import MAX_DESCRIPTION_LENGTH, RecordId, amount_validator, field_error
 
 
 class TransferCreate(BaseModel):
-    from_account_id: int
+    from_account_id: RecordId
 
-    to_account_id: int
+    to_account_id: RecordId
 
     from_amount: Decimal
 
@@ -70,7 +71,7 @@ class TransferResponse(BaseModel):
 
     @field_serializer("from_amount", "to_amount")
     def serialize_money(self, value: Decimal) -> Decimal:
-        return value.quantize(Decimal("0.01"))
+        return value.quantize(AMOUNT_STEP)
 
     @field_serializer("exchange_rate")
     def serialize_exchange_rate(self, value: Decimal | None) -> Decimal | None:

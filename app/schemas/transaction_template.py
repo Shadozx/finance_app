@@ -1,13 +1,23 @@
 from datetime import datetime
 from decimal import Decimal
 
-from pydantic import BaseModel, ConfigDict, Field, ValidationInfo, field_validator, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    ValidationInfo,
+    field_serializer,
+    field_validator,
+    model_validator,
+)
 
+from app.core import AMOUNT_STEP
 from app.core.error_codes import FieldErrorCode
 from app.models.enums import TransactionType
 from app.schemas.validators import (
     MAX_DESCRIPTION_LENGTH,
     MAX_SPLITS,
+    RecordId,
     amount_validator,
     currency_code_validator,
     field_error,
@@ -16,7 +26,7 @@ from app.schemas.validators import (
 
 
 class TransactionTemplateSplitCreate(BaseModel):
-    category_id: int | None = None
+    category_id: RecordId | None = None
 
     amount: Decimal
 
@@ -39,6 +49,10 @@ class TransactionTemplateSplitResponse(BaseModel):
 
     description: str | None
 
+    @field_serializer("amount")
+    def serialize_money(self, value: Decimal) -> Decimal:
+        return value.quantize(AMOUNT_STEP)
+
 
 class TransactionTemplateCreate(BaseModel):
     name: str
@@ -49,7 +63,7 @@ class TransactionTemplateCreate(BaseModel):
 
     currency_code: str
 
-    category_id: int | None = None
+    category_id: RecordId | None = None
 
     description: str | None = Field(default=None, max_length=MAX_DESCRIPTION_LENGTH)
 
@@ -141,6 +155,10 @@ class TransactionTemplateListItem(BaseModel):
     has_splits: bool = False
 
     model_config = ConfigDict(from_attributes=True)
+
+    @field_serializer("amount")
+    def serialize_money(self, value: Decimal) -> Decimal:
+        return value.quantize(AMOUNT_STEP)
 
 
 class TransactionTemplateResponse(TransactionTemplateListItem):

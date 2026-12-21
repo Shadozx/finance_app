@@ -27,8 +27,8 @@ class CategoryData(TypedDict):
 class CurrencyData(TypedDict):
     code: str
     name: str
-    symbol: str
     is_active: bool
+    decimal_places: int
 
 
 class TransactionTemplateData(TypedDict):

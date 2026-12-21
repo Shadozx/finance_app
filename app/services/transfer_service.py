@@ -40,11 +40,18 @@ class TransferService:
             self.account_repository, user_id, data.to_account_id, loc=("to_account_id",)
         )
 
-        await validators.validate_currency(
+        from_currency = await validators.validate_currency(
             self.currency_repository, from_account.currency_code, loc=("from_account_id",)
         )
-        await validators.validate_currency(
+        to_currency = await validators.validate_currency(
             self.currency_repository, to_account.currency_code, loc=("to_account_id",)
+        )
+
+        validators.validate_decimal_places(
+            [
+                (data.from_amount, from_currency, ("from_amount",)),
+                (data.to_amount, to_currency, ("to_amount",)),
+            ]
         )
 
         self._validate_amounts(data, from_account, to_account)
@@ -136,18 +143,25 @@ class TransferService:
             loc=("to_account_id",),
         )
 
-        await validators.validate_currency(
+        from_currency = await validators.validate_currency(
             self.currency_repository,
             from_account.currency_code,
             allow_inactive=data.from_account_id in current_account_ids,
             loc=("from_account_id",),
         )
 
-        await validators.validate_currency(
+        to_currency = await validators.validate_currency(
             self.currency_repository,
             to_account.currency_code,
             allow_inactive=data.to_account_id in current_account_ids,
             loc=("to_account_id",),
+        )
+
+        validators.validate_decimal_places(
+            [
+                (data.from_amount, from_currency, ("from_amount",)),
+                (data.to_amount, to_currency, ("to_amount",)),
+            ]
         )
 
         self._validate_amounts(data, from_account, to_account)

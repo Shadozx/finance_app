@@ -13,9 +13,9 @@ class TestGetActive:
     ):
         inactive_currency = Currency(
             code="EUR",
-            symbol="€",
             name="Euro",
             is_active=False,
+            decimal_places=2,
         )
         test_session.add(inactive_currency)
         await test_session.flush()
@@ -35,9 +35,9 @@ class TestGetActive:
     ):
         eur_currency = Currency(
             code="EUR",
-            symbol="€",
             name="Euro",
             is_active=True,
+            decimal_places=2,
         )
         test_session.add(eur_currency)
         await test_session.flush()
@@ -59,9 +59,9 @@ class TestGetActive:
     ):
         eur_currency = Currency(
             code="EUR",
-            symbol="€",
             name="Euro",
             is_active=True,
+            decimal_places=2,
         )
         test_session.add(eur_currency)
         await test_session.flush()

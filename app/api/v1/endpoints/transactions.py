@@ -12,6 +12,7 @@ from app.schemas import (
     TransactionResponse,
     TransactionUpdate,
 )
+from app.schemas.validators import RecordId
 from app.services import TransactionService
 
 router = APIRouter(prefix="/transactions", tags=["transactions"])
@@ -43,7 +44,7 @@ async def get_transactions(
 
 @router.get("/{transaction_id}", response_model=TransactionResponse)
 async def get_transaction(
-    transaction_id: int,
+    transaction_id: RecordId,
     current_user: User = Depends(get_current_user),
     transaction_service: TransactionService = Depends(get_transaction_service),
 ):
@@ -55,7 +56,7 @@ async def get_transaction(
     response_model=TransactionResponse,
 )
 async def update_transaction(
-    transaction_id: int,
+    transaction_id: RecordId,
     data: TransactionUpdate,
     current_user: User = Depends(get_current_user),
     transaction_service: TransactionService = Depends(get_transaction_service),
@@ -68,7 +69,7 @@ async def update_transaction(
     status_code=status.HTTP_204_NO_CONTENT,
 )
 async def delete_transaction(
-    transaction_id: int,
+    transaction_id: RecordId,
     current_user: User = Depends(get_current_user),
     transaction_service: TransactionService = Depends(get_transaction_service),
 ):

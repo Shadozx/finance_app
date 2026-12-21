@@ -13,7 +13,7 @@ from tests.integration.endpoints.helpers import (
 )
 
 CURRENCY_CODE = "USD"
-CURRENCY_SYMBOL = "$"
+CURRENCY_DECIMAL_PLACES = 2
 ORIGINAL_CURRENCY_NAME = "US Dollar"
 UPDATED_CURRENCY_NAME = "Updated Dollar"
 
@@ -34,8 +34,8 @@ class TestWaitForRowLockWaiters:
                 Currency(
                     code=CURRENCY_CODE,
                     name=ORIGINAL_CURRENCY_NAME,
-                    symbol=CURRENCY_SYMBOL,
                     is_active=True,
+                    decimal_places=CURRENCY_DECIMAL_PLACES,
                 )
             )
 

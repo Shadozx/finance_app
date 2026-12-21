@@ -12,6 +12,7 @@ from app.schemas import (
     BudgetUpdate,
     Page,
 )
+from app.schemas.validators import RecordId
 from app.services import BudgetService
 
 router = APIRouter(prefix="/budgets", tags=["budgets"])
@@ -39,7 +40,7 @@ async def get_user_budgets(
 
 @router.get("/{budget_id}", response_model=BudgetResponse)
 async def get_budget(
-    budget_id: int,
+    budget_id: RecordId,
     current_user: User = Depends(get_current_user),
     budget_service: BudgetService = Depends(get_budget_service),
 ):
@@ -48,7 +49,7 @@ async def get_budget(
 
 @router.get("/{budget_id}/status", response_model=BudgetStatusResponse)
 async def get_budget_status(
-    budget_id: int,
+    budget_id: RecordId,
     current_user: User = Depends(get_current_user),
     budget_service: BudgetService = Depends(get_budget_service),
 ):
@@ -57,7 +58,7 @@ async def get_budget_status(
 
 @router.put("/{budget_id}", response_model=BudgetResponse)
 async def update_budget(
-    budget_id: int,
+    budget_id: RecordId,
     data: BudgetUpdate,
     current_user: User = Depends(get_current_user),
     budget_service: BudgetService = Depends(get_budget_service),
@@ -67,7 +68,7 @@ async def update_budget(
 
 @router.delete("/{budget_id}", status_code=status.HTTP_204_NO_CONTENT)
 async def delete_budget(
-    budget_id: int,
+    budget_id: RecordId,
     current_user: User = Depends(get_current_user),
     budget_service: BudgetService = Depends(get_budget_service),
 ):

@@ -7,13 +7,12 @@ from sqlalchemy import (
     Date,
     ForeignKey,
     Index,
-    Numeric,
     String,
     UniqueConstraint,
 )
 from sqlalchemy.orm import Mapped, mapped_column, validates
 
-from app.core import Base
+from app.core import AMOUNT_TYPE, Base
 from app.models.mixins import TimestampMixin
 
 
@@ -24,7 +23,7 @@ class Budget(Base, TimestampMixin):
 
     name: Mapped[str | None] = mapped_column(String(100))
 
-    amount: Mapped[Decimal] = mapped_column(Numeric(15, 2))
+    amount: Mapped[Decimal] = mapped_column(AMOUNT_TYPE)
 
     currency_code: Mapped[str] = mapped_column(ForeignKey("currencies.code"))
 

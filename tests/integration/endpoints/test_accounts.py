@@ -6,11 +6,16 @@ from app.core.error_codes import ErrorCode, FieldErrorCode
 from app.models import AccountType
 from app.schemas.pagination import MAX_PAGE_OFFSET
 from tests.integration.endpoints.helpers import (
+    FRACTIONAL_YEN,
     MAX_AMOUNT_VALUE,
     MIN_BALANCE_VALUE,
+    NEGATIVE_FRACTIONAL_YEN,
+    NEGATIVE_WHOLE_YEN,
     NO_CREDIT_LIMIT,
     OVER_MAX_AMOUNT_VALUE,
+    OVER_MAX_ID,
     UNDER_MIN_BALANCE_VALUE,
+    WHOLE_YEN,
     account_payload,
     account_update_payload,
     assert_field_error,
@@ -523,6 +528,49 @@ class TestCreateAccount:
         assert response.status_code == status.HTTP_422_UNPROCESSABLE_CONTENT
         assert_validation_error(response, ["body", "credit_limit"], FieldErrorCode.NOT_ALLOWED)
 
+    @pytest.mark.parametrize(
+        "field, value",
+        [
+            pytest.param("initial_balance", NEGATIVE_FRACTIONAL_YEN, id="negative_initial_balance"),
+            pytest.param("credit_limit", FRACTIONAL_YEN, id="credit_limit"),
+        ],
+    )
+    async def test_create_account_fractional_amount_in_whole_currency_rejected(
+        self,
+        client: AsyncClient,
+        authenticated_user: AuthenticatedUser,
+        yen_currency: CurrencyData,
+        field: str,
+        value: str,
+    ):
+        payload = {**account_payload(currency_code=yen_currency["code"]), field: value}
+
+        response = await client.post(
+            API_ACCOUNTS, json=payload, headers=authenticated_user["headers"]
+        )
+
+        assert response.status_code == status.HTTP_422_UNPROCESSABLE_CONTENT
+        assert_validation_error(response, ["body", field], FieldErrorCode.DECIMAL_MAX_PLACES)
+
+    async def test_create_account_whole_amounts_in_whole_currency_allowed(
+        self,
+        client: AsyncClient,
+        authenticated_user: AuthenticatedUser,
+        yen_currency: CurrencyData,
+    ):
+        payload = {
+            **account_payload(currency_code=yen_currency["code"], credit_limit=WHOLE_YEN),
+            "initial_balance": NEGATIVE_WHOLE_YEN,
+        }
+
+        response = await client.post(
+            API_ACCOUNTS, json=payload, headers=authenticated_user["headers"]
+        )
+
+        assert response.status_code == status.HTTP_201_CREATED
+        assert response.json()["balance"] == NEGATIVE_WHOLE_YEN
+        assert response.json()["credit_limit"] == WHOLE_YEN
+
 
 class TestGetAccounts:
     async def test_get_accounts_empty(
@@ -848,6 +896,28 @@ class TestGetAccountById:
 
         assert response.status_code == status.HTTP_404_NOT_FOUND
         assert_no_field_errors(response, ErrorCode.NOT_FOUND)
+
+    @pytest.mark.parametrize(
+        "account_id, code",
+        [
+            pytest.param(0, FieldErrorCode.GREATER_THAN_EQUAL, id="zero"),
+            pytest.param(OVER_MAX_ID, FieldErrorCode.LESS_THAN_EQUAL, id="over_max"),
+        ],
+    )
+    async def test_get_account_by_id_out_of_range_rejected(
+        self,
+        client: AsyncClient,
+        authenticated_user: AuthenticatedUser,
+        account_id: int,
+        code: FieldErrorCode,
+    ):
+        response = await client.get(
+            f"{API_ACCOUNTS}/{account_id}",
+            headers=authenticated_user["headers"],
+        )
+
+        assert response.status_code == status.HTTP_422_UNPROCESSABLE_CONTENT
+        assert_validation_error(response, ["path", "account_id"], code)
 
     async def test_get_account_by_id_other_user_not_found(
         self,
@@ -1276,6 +1346,38 @@ class TestUpdateAccount:
         unchanged = (await client.get(f"{API_ACCOUNTS}/{account['id']}", headers=headers)).json()
         assert unchanged["name"] == account["name"]
         assert unchanged["credit_limit"] == CREDIT_LIMIT
+
+    async def test_update_account_fractional_credit_limit_in_whole_currency_rejected(
+        self,
+        client: AsyncClient,
+        authenticated_user: AuthenticatedUser,
+        yen_account: AccountData,
+    ):
+        response = await client.put(
+            f"{API_ACCOUNTS}/{yen_account['id']}",
+            json=account_update_payload(yen_account["name"], credit_limit=FRACTIONAL_YEN),
+            headers=authenticated_user["headers"],
+        )
+
+        assert response.status_code == status.HTTP_422_UNPROCESSABLE_CONTENT
+        assert_validation_error(
+            response, ["body", "credit_limit"], FieldErrorCode.DECIMAL_MAX_PLACES
+        )
+
+    async def test_update_account_whole_credit_limit_in_whole_currency_allowed(
+        self,
+        client: AsyncClient,
+        authenticated_user: AuthenticatedUser,
+        yen_account: AccountData,
+    ):
+        response = await client.put(
+            f"{API_ACCOUNTS}/{yen_account['id']}",
+            json=account_update_payload(yen_account["name"], credit_limit=WHOLE_YEN),
+            headers=authenticated_user["headers"],
+        )
+
+        assert response.status_code == status.HTTP_200_OK
+        assert response.json()["credit_limit"] == WHOLE_YEN
 
 
 class TestArchiveAccount:
@@ -1800,3 +1902,35 @@ class TestReconcileAccount:
 
         assert response.status_code == status.HTTP_401_UNAUTHORIZED
         assert "detail" in response.json()
+
+    async def test_reconcile_account_fractional_balance_in_whole_currency_rejected(
+        self,
+        client: AsyncClient,
+        authenticated_user: AuthenticatedUser,
+        yen_account: AccountData,
+    ):
+        response = await client.post(
+            f"{API_ACCOUNTS}/{yen_account['id']}/reconcile",
+            json={"actual_balance": NEGATIVE_FRACTIONAL_YEN},
+            headers=authenticated_user["headers"],
+        )
+
+        assert response.status_code == status.HTTP_422_UNPROCESSABLE_CONTENT
+        assert_validation_error(
+            response, ["body", "actual_balance"], FieldErrorCode.DECIMAL_MAX_PLACES
+        )
+
+    async def test_reconcile_account_whole_balance_in_whole_currency_allowed(
+        self,
+        client: AsyncClient,
+        authenticated_user: AuthenticatedUser,
+        yen_account: AccountData,
+    ):
+        response = await client.post(
+            f"{API_ACCOUNTS}/{yen_account['id']}/reconcile",
+            json={"actual_balance": NEGATIVE_WHOLE_YEN},
+            headers=authenticated_user["headers"],
+        )
+
+        assert response.status_code == status.HTTP_200_OK
+        assert response.json()["account"]["balance"] == NEGATIVE_WHOLE_YEN
